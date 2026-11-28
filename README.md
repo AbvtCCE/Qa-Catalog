@@ -34,6 +34,7 @@ Le navigateur lit et écrit `data.json` directement par l'API GitHub, avec le je
 | `assets/js/app/persistence.js` | Chargement, sauvegarde locale, synchronisation et fusion avec GitHub, migrations de données |
 | `assets/js/app/renderers.js` | Tous les écrans |
 | `assets/js/app/reports-export.js` | Exports, checklist testeur, spec imprimable |
+| `assets/js/app/testcase-exchange.js` | Échange de cas de test en JSON : export de 1 à n cas, demande et modèle pour faire écrire des cas par une IA, lecture du JSON à l’import |
 | `assets/js/app/free-report.js` | Générateur de rapports |
 | `assets/js/app/maturity-data.js` | Les 112 points de la check-list QA d’après l’ISTQB (généré à partir de la page de la check-list, ne pas modifier à la main) |
 | `assets/js/app/maturity.js` | Onglet Maturité : profil (criticité, taille), questionnaire, scores, niveau indicatif d’après TMMi, plan d’amélioration par étapes, réévaluations |
@@ -81,6 +82,12 @@ L'outil n'impose aucun outil tiers. Dans l'onglet Environnements, la carte « Ou
 Sans configuration, les références restent du texte et les libellés sont neutres (« Tickets », « Référence du changement »).
 
 Les onglets Mesurer et Maturité doivent rester utilisables par quelqu’un sans expérience de l’informatique, du test ou de la gestion de projet. Le « Mode guidé » (coché par défaut, mémorisé dans chaque navigateur) affiche un guide pas à pas, l’explication de chaque champ et de chaque indicateur (ce que c’est, où trouver le chiffre, un exemple), et chaque point de la check-list en clair avec une question à poser pour le vérifier. Décoché, ces aides restent accessibles sur demande. Les textes sont dans `guide.js` : ils ne citent aucun outil précis ; un nouveau point de la check-list doit y recevoir son explication.
+
+## Échanger des cas de test (JSON, IA)
+
+Dans Cas de tests, « Exporter » produit un JSON lisible des cas sélectionnés, affichés ou de tous les cas. Les environnements, divisions et niveaux y sont désignés par leur nom, pas par leur identifiant : le fichier se réimporte dans ce catalogue ou dans un autre. Un bloc d’étapes garde son nom et ses étapes ; à l’import, il est référencé s’il existe, sinon ses étapes sont reprises.
+
+La même fenêtre prépare une demande pour une IA : ce qu’il faut tester, les règles d’écriture, les valeurs permises du catalogue et un exemple au bon format (ou les cas sélectionnés comme exemples). On colle la réponse de l’IA dans « Importer » : le catalogue reconnaît le JSON, même entouré de ```json, et affiche l’aperçu. Un nom inconnu est signalé ; un champ absent prend la valeur par défaut choisie dans la fenêtre d’import. Format : `{format: "qa-catalog-testcases", version: 1, testCases: [{title, environments, interface, types, crud, estimatedMinutes, tickets, divisions, level, ready, automation, automationRef, steps: [{action, expected, screenshot} | {block, steps}]}]}`.
 
 ## Synchronisation
 

@@ -485,7 +485,8 @@ function renderTestCases(view) {
         <div class="subtitle">${cases.length} au total · ${cases.filter(c => c.ready).length} prêts · ${cases.filter(c => c.automated).length} automatisés · ${cases.filter(c => c.toAutomate && !c.automated).length} en backlog auto</div>
       </div>
       <div class="actions">
-        <button class="btn" id="import-tc">${ICON.upload}<span>Importer CSV</span></button>
+        <button class="btn" id="import-tc" title="Un CSV, ou un JSON : export du catalogue ou réponse d’une IA">${ICON.upload}<span>Importer</span></button>
+        <button class="btn" id="export-tc" title="Exporter des cas en JSON, ou préparer une demande pour une IA">${ICON.download}<span>Exporter</span></button>
         <button class="btn btn-primary" id="add-tc" data-perm="testcases:create">${ICON.plus}<span>Nouveau cas</span></button>
       </div>
     </div>
@@ -553,6 +554,7 @@ function renderTestCases(view) {
         <button class="btn btn-sm" id="tc-select-filtered">Sélectionner tous les cas filtrés</button>
         <button class="btn btn-sm" id="tc-select-clear">Tout désélectionner</button>
         <button class="btn btn-sm btn-primary" id="tc-bulk-edit">${ICON.edit}<span>Modifier en masse…</span></button>
+        <button class="btn btn-sm" id="tc-bulk-export">${ICON.download}<span>Exporter la sélection</span></button>
         ${(window.QAPerm && QAPerm.canManageUsers()) ? `<button class="btn btn-sm btn-danger" id="tc-bulk-delete">${ICON.trash}<span>Supprimer la sélection</span></button>` : ''}
       </div>
     </div>
@@ -574,6 +576,9 @@ function renderTestCases(view) {
 
   document.getElementById('add-tc').onclick = () => openTestCaseModal();
   document.getElementById('import-tc').onclick = () => openCsvImportModal(view);
+  document.getElementById('export-tc').onclick = () => openTestCaseExportModal(filtered.map(c => c.id));
+  const bulkExportBtn = document.getElementById('tc-bulk-export');
+  if (bulkExportBtn) bulkExportBtn.onclick = () => openTestCaseExportModal(filtered.map(c => c.id));
   document.getElementById('f-search').oninput = (e) => { tcFilters.search = e.target.value; renderTestCases(view); };
   document.getElementById('f-env').onchange = (e) => { tcFilters.envId = e.target.value; renderTestCases(view); };
   document.getElementById('f-type').onchange = (e) => { tcFilters.type = e.target.value; renderTestCases(view); };
@@ -740,7 +745,8 @@ function openCsvImportModal(view) {
   let hasHeader = true;    // la première ligne contient-elle les noms de colonnes ?
   let headerNames = [];    // libellés d'en-tête (ou « Colonne N » si pas d'en-tête)
   let mapping = [];        // rôle choisi par colonne : '' | 'title' | 'jira' | 'steps' | 'expected'
-  let importPlan = [];     // { jiraKey, title, steps, skip, reason?, warning? }
+  let importPlan = [];     // { jiraKey, title, steps, skip, reason?, warning?, blocking?, full? }
+  let jsonMode = false;    // texte JSON (export du catalogue, réponse d'une IA) : pas de mapping, aperçu direct
 
   const ROLE_LABELS = { title: 'Titre', jira: ticketKeyLabel(), steps: 'Étapes', expected: 'Résultat attendu' };
 
@@ -807,23 +813,24 @@ function openCsvImportModal(view) {
     return `
       <div style="font-size:13px;color:var(--text-soft);margin-bottom:12px;line-height:1.5;">
         Collez le contenu CSV ci-dessous (séparateur <code>;</code>, ou auto-détecté si <code>,</code> ou tab). À l'étape suivante, vous associerez <strong>chaque colonne à un champ</strong> (Titre, ${escapeHtml(ticketKeyLabel())}, Étapes, Résultat attendu). Dans une colonne « Étapes », <strong>chaque retour à la ligne de la cellule devient une étape</strong>.
+        <br>Vous pouvez aussi coller un <strong>JSON</strong> : un fichier exporté par « Exporter », ou la réponse d’une IA à la demande préparée par « Exporter ». Le catalogue le reconnaît et passe directement à l’aperçu.
       </div>
 
       <div class="form-row">
         <div class="form-group">
-          <label class="field-label">Coller le CSV ici <span class="required">*</span></label>
+          <label class="field-label">Coller le CSV ou le JSON ici <span class="required">*</span></label>
           <textarea id="csv-text" rows="8" placeholder="ABC-1234;Vérifier connexion utilisateur&#10;ABC-1235;Annuler une commande validée&#10;..." style="font-family:var(--font-mono);font-size:12.5px;"></textarea>
         </div>
         <div class="form-group">
-          <label class="field-label">… ou importer un fichier .csv</label>
-          <input type="file" id="csv-file" accept=".csv,.txt,text/csv,text/plain">
+          <label class="field-label">… ou importer un fichier .csv ou .json</label>
+          <input type="file" id="csv-file" accept=".csv,.txt,.json,text/csv,text/plain,application/json">
           <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">L'encodage UTF-8 (avec ou sans BOM) est attendu. Pour Excel : « Enregistrer sous → CSV UTF-8 ».</div>
         </div>
       </div>
 
       <div style="height:1px;background:var(--border);margin:18px 0 14px;"></div>
       <div style="font-size:13px;color:var(--text);margin-bottom:10px;font-weight:500;">Valeurs par défaut appliquées à tous les cas importés</div>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Ces champs seront identiques pour chaque cas créé. Vous pourrez les éditer individuellement après l'import, ou utiliser l'édition de masse.</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Ces champs seront identiques pour chaque cas créé. Vous pourrez les éditer individuellement après l'import, ou utiliser l'édition de masse. Pour un JSON, ils ne s’appliquent qu’aux champs absents du fichier.</div>
 
       <div class="form-group">
         <label class="field-label">Environnements <span class="required">*</span></label>
@@ -905,7 +912,7 @@ function openCsvImportModal(view) {
   function modalFooterPhase1() {
     return `
       <button class="btn" data-close-modal>Annuler</button>
-      <button class="btn btn-primary" id="csv-preview">Analyser le CSV →</button>
+      <button class="btn btn-primary" id="csv-preview">Analyser →</button>
     `;
   }
 
@@ -974,11 +981,11 @@ function openCsvImportModal(view) {
     const total = importPlan.length;
     const willImport = importPlan.filter(p => !p.skip).length;
     const skipped = importPlan.filter(p => p.skip).length;
-    const showJira = mapping.includes('jira');
+    const showJira = jsonMode ? importPlan.some(p => p.jiraKey) : mapping.includes('jira');
     return `
       <div style="font-size:13px;color:var(--text-soft);margin-bottom:14px;padding:10px 12px;background:var(--surface-soft);border-radius:var(--radius-sm);">
-        Détecté : <strong style="color:var(--text);">${total}</strong> ligne${total > 1 ? 's' : ''} · <strong style="color:var(--success);">${willImport}</strong> à importer${skipped > 0 ? ` · <strong style="color:#8a4a1f;">${skipped}</strong> ignorée${skipped > 1 ? 's' : ''}` : ''}.
-        Séparateur : <code>${detectedSep === '\t' ? 'tabulation' : detectedSep}</code>.
+        Détecté : <strong style="color:var(--text);">${total}</strong> ${jsonMode ? 'cas' : 'ligne' + (total > 1 ? 's' : '')} · <strong style="color:var(--success);">${willImport}</strong> à importer${skipped > 0 ? ` · <strong style="color:#8a4a1f;">${skipped}</strong> ignoré${jsonMode ? '' : 'e'}${skipped > 1 ? 's' : ''}` : ''}.
+        ${jsonMode ? 'Format : JSON. Les environnements, types, divisions et niveaux sont reconnus par leur nom ; un nom inconnu est signalé.' : `Séparateur : <code>${detectedSep === '\t' ? 'tabulation' : detectedSep}</code>.`}
       </div>
 
       <div style="max-height:340px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);">
@@ -998,7 +1005,7 @@ function openCsvImportModal(view) {
               const stepCount = p.steps.filter(s => (s.action || '').trim() || (s.expected || '').trim()).length;
               return `
               <tr style="${p.skip ? 'opacity:0.55;' : ''}">
-                <td style="padding:6px 10px;border-bottom:1px solid var(--border);"><input type="checkbox" data-csv-include="${i}" ${p.skip ? (p.reason === 'titre manquant' ? 'disabled' : '') : 'checked'}></td>
+                <td style="padding:6px 10px;border-bottom:1px solid var(--border);"><input type="checkbox" data-csv-include="${i}" ${p.skip ? (p.blocking || p.reason === 'titre manquant' ? 'disabled' : '') : 'checked'}></td>
                 <td style="padding:6px 10px;border-bottom:1px solid var(--border);color:var(--text-muted);">${i + 1}</td>
                 ${showJira ? `<td style="padding:6px 10px;border-bottom:1px solid var(--border);font-family:var(--font-mono);font-size:12px;">${escapeHtml(p.jiraKey || '—')}</td>` : ''}
                 <td style="padding:6px 10px;border-bottom:1px solid var(--border);">${escapeHtml(p.title || '(vide)')}</td>
@@ -1049,9 +1056,11 @@ function openCsvImportModal(view) {
 
     document.getElementById('csv-preview').onclick = () => {
       const text = textarea.value || '';
-      if (!text.trim()) { toast('Collez un CSV ou importez un fichier'); return; }
+      if (!text.trim()) { toast('Collez un CSV ou un JSON, ou importez un fichier'); return; }
       const envIds = Array.from(body.querySelectorAll('#csv-envs input:checked')).map(i => i.value);
-      if (state.environments.length > 0 && envIds.length === 0) { toast('Sélectionnez au moins un environnement'); return; }
+      const isJson = tcxLooksLikeJson(text);
+      // Un JSON peut donner l'environnement de chaque cas : le défaut n'est exigé que pour un CSV
+      if (!isJson && state.environments.length > 0 && envIds.length === 0) { toast('Sélectionnez au moins un environnement'); return; }
 
       // Capture defaults
       defaults = {
@@ -1068,6 +1077,18 @@ function openCsvImportModal(view) {
       };
 
       rawText = text;
+      if (isJson) {
+        try { importPlan = testCasesImportPlan(text, defaults); }
+        catch (e) { toast(e.message); return; }
+        if (importPlan.length === 0) { toast('Aucun cas dans le JSON'); return; }
+        jsonMode = true;
+        phase = 3;
+        document.getElementById('modal-body').innerHTML = modalHtmlPreview();
+        document.getElementById('modal-footer').innerHTML = modalFooterPreview();
+        mountPreview(document.getElementById('modal-body'));
+        return;
+      }
+      jsonMode = false;
       const parsed = parseCsv(text);
       detectedSep = parsed.separator;
       allRows = parsed.rows;
@@ -1206,6 +1227,16 @@ function openCsvImportModal(view) {
   function wirePreviewFooter() {
     const back = document.getElementById('csv-back');
     if (back) back.onclick = () => {
+      if (jsonMode) {
+        // Pas de mapping pour un JSON : retour à la saisie
+        jsonMode = false;
+        phase = 1;
+        document.getElementById('modal-body').innerHTML = modalHtmlPhase1();
+        document.getElementById('modal-footer').innerHTML = modalFooterPhase1();
+        restorePhase1();
+        mountPhase1(document.getElementById('modal-body'));
+        return;
+      }
       phase = 2;
       document.getElementById('modal-body').innerHTML = modalHtmlMap();
       document.getElementById('modal-footer').innerHTML = modalFooterMap();
@@ -1218,6 +1249,16 @@ function openCsvImportModal(view) {
       const maxOrder = state.testCases.reduce((m, c) => Math.max(m, c.sortOrder || 0), 0);
       let added = 0;
       toImport.forEach((p, i) => {
+        if (p.full) {
+          // JSON : les champs viennent du fichier, complétés par les valeurs par défaut
+          const tc = Object.assign({
+            id: uid(), screenshots: [], maintenanceLog: [], linkedCaseIds: [], sortOrder: maxOrder + i + 1,
+          }, JSON.parse(JSON.stringify(p.full)));
+          setAutomationStatus(tc, p.full.automationStatus);
+          state.testCases.push(tc);
+          added++;
+          return;
+        }
         const steps = (p.steps && p.steps.length)
           ? p.steps.map(s => ({ type: 'step', action: s.action || '', expected: s.expected || '', requiresScreenshot: false }))
           : [{ type: 'step', action: '', expected: '', requiresScreenshot: false }];
@@ -1252,7 +1293,7 @@ function openCsvImportModal(view) {
     };
   }
 
-  openModal('Importer des cas depuis un CSV', modalHtmlPhase1(), modalFooterPhase1(), (body) => {
+  openModal('Importer des cas (CSV ou JSON)', modalHtmlPhase1(), modalFooterPhase1(), (body) => {
     mountPhase1(body);
   });
 }
