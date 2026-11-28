@@ -14,12 +14,12 @@ const formatMin = (m) => {
   return r ? h + ' h ' + r : h + ' h';
 };
 const sumBy = (arr, fn) => arr.reduce((a, x) => a + (fn(x) || 0), 0);
-const toast = (msg) => {
+const toast = (msg, ms) => {
   const t = document.getElementById('toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.remove('show'), 2400);
+  toast._t = setTimeout(() => t.classList.remove('show'), ms || 2400);
 };
 
 /* ===== Tooltip (delegated) =====

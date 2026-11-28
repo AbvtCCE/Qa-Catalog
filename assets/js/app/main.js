@@ -1,6 +1,43 @@
 /* Catalogue de tests — module « main.js ».
    Fait partie de l'application principale (index.html). L'ordre de chargement
    des <script> compte : voir index.html. Ne pas ouvrir isolément. */
+/* ===== Nouvelle version publiée =====
+   GitHub Pages garde index.html 10 minutes en cache : juste après un déploiement, le navigateur
+   peut charger l'ancienne page avec des scripts déjà neufs, et des boutons échouent. On compare
+   la version affichée en bas à gauche à celle de la page sur le serveur, sans cache, et on
+   propose de recharger. */
+const APP_VERSION = ((document.getElementById('app-version') || {}).textContent || '').trim().replace(/^v/, '');
+let _versionCheckedAt = 0;
+async function checkAppVersion(force) {
+  if (location.protocol === 'file:' || !APP_VERSION) return;
+  if (!force && Date.now() - _versionCheckedAt < 5 * 60000) return;
+  _versionCheckedAt = Date.now();
+  try {
+    const res = await fetch(location.pathname + '?t=' + Date.now(), { cache: 'no-store' });
+    if (!res.ok) return;
+    const m = (await res.text()).match(/id="app-version"[^>]*>\s*v([\d.]+)\s*</);
+    if (m && m[1] !== APP_VERSION) showUpdateBanner(m[1]);
+  } catch (e) { /* hors ligne : rien à signaler */ }
+}
+function showUpdateBanner(version) {
+  if (document.getElementById('update-banner')) return;
+  const bar = document.createElement('div');
+  bar.id = 'update-banner';
+  bar.className = 'update-banner';
+  bar.innerHTML = `<span>Une nouvelle version du catalogue est publiée (v${escapeHtml(version)}). Tant que la page n’est pas rechargée, certaines actions peuvent échouer.</span>
+    <button class="btn btn-sm btn-primary" id="update-reload">Recharger</button>`;
+  document.body.appendChild(bar);
+  document.getElementById('update-reload').onclick = () => location.reload();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAppVersion(false); });
+/* Une action qui échoue ne reste pas silencieuse : message, et vérification de la version. */
+window.addEventListener('error', (e) => {
+  // Seules nos erreurs comptent (pas celles d'une extension du navigateur)
+  if (!e.filename || (location.protocol !== 'file:' && !e.filename.startsWith(location.origin))) return;
+  toast('Cette action a échoué (' + (e.message || 'erreur inattendue') + '). Rechargez la page avec Ctrl+F5 ; si l’erreur revient, signalez-la.', 8000);
+  checkAppVersion(true);
+});
+
 /* ===== Init ===== */
 function renderSessionBar() {
   const sess = QASession.get();
@@ -39,6 +76,7 @@ async function init() {
   switchTab('dashboard');
   await updateStorageIndicator();
   updateFileBanner();
+  checkAppVersion(true);
 
   // Sidebar shortcuts
   document.getElementById('sb-export').onclick = exportJSON;

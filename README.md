@@ -138,6 +138,8 @@ Les listes de référence (types de test, types, sévérités et états d'anomal
 1. Modifier le code et pousser sur `main` de `Qa-Catalog`. GitHub Pages publie en quelques minutes.
 2. Changer le numéro de version `?v=AAAA.MM.JJ.N` dans `index.html`, `login.html` et `admin.html`, ainsi que l'indicateur affiché en bas à gauche de `index.html`. Sans ce changement, les navigateurs peuvent garder les anciens fichiers en cache.
 
+GitHub Pages garde `index.html` 10 minutes en cache : juste après un déploiement, un navigateur peut charger l’ancienne page avec des scripts déjà neufs. L’application compare alors sa version à celle publiée (au démarrage, au retour sur l’onglet et après une erreur) et affiche un bandeau « nouvelle version » avec un bouton Recharger. Une erreur de script affiche aussi un message au lieu d’échouer en silence.
+
 Ne jamais remettre `data.json` dans le dépôt public : il est dans le `.gitignore`.
 
 ## Sauvegarde et restauration
