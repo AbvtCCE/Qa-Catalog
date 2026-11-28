@@ -431,6 +431,18 @@ function openEnvironmentModal(id) {
    ===================================================================== */
 let tcFilters = { search: '', envId: '', type: '', ready: '', automated: '', crud: '', minLevel: '', division: '', steps: '', risk: '' };
 let tcSelection = new Set(); // ids of selected cases for bulk edit
+/* Affichage de la liste, propre à chaque navigateur : dossiers et familles dépliés, densité. */
+const TC_VIEW_KEY = 'qa-tc-view';
+function tcView() {
+  let v = {};
+  try { v = JSON.parse(localStorage.getItem(TC_VIEW_KEY)) || {}; } catch (e) { v = {}; }
+  if (!v.open || typeof v.open !== 'object') v.open = {};
+  return v;
+}
+function saveTcView(v) {
+  try { localStorage.setItem(TC_VIEW_KEY, JSON.stringify(v)); } catch (e) { /* navigation privée */ }
+}
+const tcFilterOpen = { sig: '', open: {} }; // replis pendant une recherche (non mémorisés)
 
 function renderTestCases(view) {
   // Always work with cases sorted by sortOrder (manual ordering)
@@ -477,6 +489,94 @@ function renderTestCases(view) {
     if (b.folder.kind === 'transverse' && a.folder.kind === 'env') return 1;
     return a.folder.name.localeCompare(b.folder.name);
   });
+
+  // Lisibilité d'un gros catalogue : dossiers et familles repliables (familles = titres au même
+  // préfixe avant « _ », par exemple les variantes d'un call flow), badges communs à tout un
+  // groupe affichés une seule fois dans son en-tête, affichage compact.
+  const tv = tcView();
+  const compact = tv.compact !== false;
+  const filtering = Object.values(tcFilters).some(Boolean);
+  const filterSig = JSON.stringify(tcFilters);
+  if (tcFilterOpen.sig !== filterSig) { tcFilterOpen.sig = filterSig; tcFilterOpen.open = {}; }
+  // Pendant une recherche, tout est déplié (on veut voir les résultats) ; les replis restent pour la recherche en cours
+  const openMap = filtering ? tcFilterOpen.open : tv.open;
+  const folderDefault = cases.length <= 60;
+  const isOpen = (key, def) => (key in openMap ? openMap[key] : (filtering ? true : def));
+  const groupMembers = {};
+  const allKeys = [];
+  const commonOf = (items, field) => (items.length < 2 ? [] : (items[0][field] || []).filter(id => items.every(c => (c[field] || []).includes(id))));
+  const badgesOf = (divIds, typeIds) =>
+    divIds.map(id => (state.businessDivisions || []).find(d => d.id === id)).filter(Boolean).map(d => `<span class="badge badge-accent">${escapeHtml(d.name)}</span>`).join('') +
+    typeIds.map(id => TEST_TYPES.find(t => t.id === id)).filter(Boolean).map(t => `<span class="badge">${escapeHtml(t.label)}</span>`).join('');
+  const statsOf = items => {
+    const ready = items.filter(c => c.ready).length;
+    const empty = items.filter(c => !expandSteps(c.steps).some(s => (s.action || '').trim() || (s.expected || '').trim())).length;
+    return `${ready} prêt${ready > 1 ? 's' : ''}${empty ? ` · <span style="color:#8a3a2c;">${empty} sans étape</span>` : ''}`;
+  };
+  const groupCheck = (key, items) => {
+    groupMembers[key] = items.map(c => c.id);
+    const n = items.filter(c => tcSelection.has(c.id)).length;
+    return `<input type="checkbox" class="testcase-select" data-tc-group-select="${escapeHtml(key)}" ${n === items.length ? 'checked' : ''} ${n > 0 && n < items.length ? 'data-partial="1"' : ''} title="Sélectionner ces ${items.length} cas">`;
+  };
+  const familyOf = t => { const i = String(t || '').indexOf('_'); return i >= 3 ? t.slice(0, i).trim() : ''; };
+  const rowsHtml = (items, hideDivs, hideTypes, family) => items.map((tc, i) => testCaseRow(tc, {
+    prevId: i > 0 ? items[i - 1].id : '', nextId: i < items.length - 1 ? items[i + 1].id : '',
+    hideDivs, hideTypes,
+    titleText: family ? (tc.title.slice(family.length).replace(/^\s*_\s*/, '') || tc.title) : '',
+  })).join('');
+  function tcFolderHtml(g) {
+    const key = 'f:' + g.folder.id;
+    allKeys.push(key);
+    const open = isOpen(key, folderDefault);
+    const fDivs = commonOf(g.items, 'divisionIds'), fTypes = commonOf(g.items, 'types');
+    // Familles : au moins 3 cas au même préfixe, placées à la position de leur premier cas
+    const byFam = {};
+    g.items.forEach(c => { const k = familyOf(c.title); if (k) (byFam[k] = byFam[k] || []).push(c); });
+    const blocks = [], seen = new Set();
+    g.items.forEach(c => {
+      const k = familyOf(c.title);
+      if (k && byFam[k].length >= 3) { if (!seen.has(k)) { seen.add(k); blocks.push({ family: k, items: byFam[k] }); } }
+      else blocks.push({ item: c });
+    });
+    const singles = blocks.filter(b => b.item).map(b => b.item);
+    const famKeys = blocks.filter(b => b.family).map(b => key + '|' + b.family);
+    allKeys.push(...famKeys);
+    let body = '';
+    if (open) {
+      let s = 0;
+      body = blocks.map(b => {
+        if (b.item) {
+          const i = s++;
+          return testCaseRow(b.item, { prevId: i > 0 ? singles[i - 1].id : '', nextId: i < singles.length - 1 ? singles[i + 1].id : '', hideDivs: fDivs, hideTypes: fTypes });
+        }
+        const fk = key + '|' + b.family;
+        const fOpen = isOpen(fk, false);
+        const hDivs = [...new Set([...fDivs, ...commonOf(b.items, 'divisionIds')])];
+        const hTypes = [...new Set([...fTypes, ...commonOf(b.items, 'types')])];
+        return `<div class="tc-family">
+          <div class="tc-family-header" data-tc-toggle="${escapeHtml(fk)}" data-default="0" title="${fOpen ? 'Replier' : 'Déplier'} les variantes">
+            <span class="tc-chevron">${fOpen ? '▾' : '▸'}</span>${groupCheck(fk, b.items)}
+            <span class="tc-family-name">${escapeHtml(b.family)}</span>
+            <span class="tc-family-count">${b.items.length} variantes</span>
+            <span class="testcase-meta">${badgesOf(hDivs.filter(x => !fDivs.includes(x)), hTypes.filter(x => !fTypes.includes(x)))}</span>
+            <span class="count">${statsOf(b.items)}</span>
+          </div>
+          ${fOpen ? `<div class="tc-family-body">${rowsHtml(b.items, hDivs, hTypes, b.family)}</div>` : ''}
+        </div>`;
+      }).join('');
+    }
+    return `
+      <div class="folder-section">
+        <div class="folder-header ${g.folder.kind} tc-toggle" data-tc-toggle="${escapeHtml(key)}" data-default="${folderDefault ? 1 : 0}" title="${open ? 'Replier' : 'Déplier'} le dossier">
+          <span class="tc-chevron">${open ? '▾' : '▸'}</span>${groupCheck(key, g.items)}
+          ${ICON.folder}
+          <span>${escapeHtml(g.folder.name)}</span>
+          <span class="testcase-meta" style="font-weight:400;">${badgesOf(fDivs, fTypes)}</span>
+          <span class="count">${g.items.length} cas · ${statsOf(g.items)}${famKeys.length ? ` · ${famKeys.length} famille${famKeys.length > 1 ? 's' : ''}` : ''}</span>
+        </div>
+        ${body}
+      </div>`;
+  }
 
   view.innerHTML = `
     <div class="page-header">
@@ -560,17 +660,14 @@ function renderTestCases(view) {
     </div>
 
     ${cases.length === 0 ? emptyState('Aucun cas de test', 'Créez votre premier cas. Il sera classé automatiquement selon son ou ses environnements.') :
-      filtered.length === 0 ? emptyState('Aucun résultat', 'Ajustez les filtres pour voir des cas.') :
-      sortedGroups.map(g => `
-        <div class="folder-section">
-          <div class="folder-header ${g.folder.kind}">
-            ${ICON.folder}
-            <span>${escapeHtml(g.folder.name)}</span>
-            <span class="count">${g.items.length}</span>
-          </div>
-          ${g.items.map((tc, i) => testCaseRow(tc, { isFirst: i === 0, isLast: i === g.items.length - 1 })).join('')}
-        </div>
-      `).join('')
+      filtered.length === 0 ? emptyState('Aucun résultat', 'Ajustez les filtres pour voir des cas.') : `
+      <div class="tc-listbar">
+        <span>${filtered.length} cas${filtering ? ' trouvés' : ''} · ${sortedGroups.length} dossier${sortedGroups.length > 1 ? 's' : ''}</span>
+        <button class="btn btn-sm" id="tc-open-all">Tout déplier</button>
+        <button class="btn btn-sm" id="tc-close-all">Tout replier</button>
+        <label class="tc-compact-toggle"><input type="checkbox" id="tc-compact" ${compact ? 'checked' : ''}> Affichage compact</label>
+      </div>
+      <div class="tc-list${compact ? ' tc-compact' : ''}">${sortedGroups.map(tcFolderHtml).join('')}</div>`
     }
   `;
 
@@ -611,26 +708,48 @@ function renderTestCases(view) {
       toast('Cas supprimé');
     });
   });
-  // Reorder: swap sortOrder with the previous/next case in the same folder group.
-  // We use the displayed (sorted) groups so movement matches what the user sees.
-  function moveTc(id, dir) {
+  // Reorder: swap sortOrder with the neighbour displayed just above or below (same folder or
+  // same family), so movement matches what the user sees.
+  function swapTc(id, otherId) {
     const target = state.testCases.find(c => c.id === id);
-    if (!target) return;
-    // Find sibling case in the same folder of the catalog (by global sort order)
-    const targetFolder = folderOf(target).id;
-    const sortedAll = [...state.testCases].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
-    const sameFolder = sortedAll.filter(c => folderOf(c).id === targetFolder);
-    const localIdx = sameFolder.findIndex(c => c.id === id);
-    const swapWith = sameFolder[localIdx + dir];
-    if (!swapWith) return;
+    const swapWith = state.testCases.find(c => c.id === otherId);
+    if (!target || !swapWith) return;
+    if ((target.sortOrder || 0) === (swapWith.sortOrder || 0)) {
+      // Ordres égaux (anciennes données) : renuméroter d'abord dans l'ordre affiché
+      [...state.testCases].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0)).forEach((c, i) => { c.sortOrder = i + 1; });
+    }
     const tmp = target.sortOrder;
     target.sortOrder = swapWith.sortOrder;
     swapWith.sortOrder = tmp;
     save().catch(e => console.error('Save after reorder failed', e));
     renderTestCases(view);
   }
-  view.querySelectorAll('[data-tc-up]').forEach(b => b.onclick = () => moveTc(b.dataset.tcUp, -1));
-  view.querySelectorAll('[data-tc-down]').forEach(b => b.onclick = () => moveTc(b.dataset.tcDown, 1));
+  view.querySelectorAll('[data-tc-up]').forEach(b => b.onclick = () => swapTc(b.dataset.tcUp, b.dataset.swap));
+  view.querySelectorAll('[data-tc-down]').forEach(b => b.onclick = () => swapTc(b.dataset.tcDown, b.dataset.swap));
+
+  // Dossiers et familles : déplier ou replier, sélectionner tout le groupe
+  const setOpen = (key, value) => { openMap[key] = value; if (!filtering) saveTcView(tv); };
+  view.querySelectorAll('[data-tc-toggle]').forEach(h => h.onclick = (e) => {
+    if (e.target.closest('input, button, a')) return;
+    const key = h.dataset.tcToggle;
+    setOpen(key, !isOpen(key, h.dataset.default === '1'));
+    renderTestCases(view);
+  });
+  view.querySelectorAll('[data-tc-group-select]').forEach(cb => {
+    if (cb.dataset.partial) cb.indeterminate = true;
+    cb.onclick = (e) => {
+      e.stopPropagation();
+      const ids = groupMembers[cb.dataset.tcGroupSelect] || [];
+      ids.forEach(id => (cb.checked ? tcSelection.add(id) : tcSelection.delete(id)));
+      renderTestCases(view);
+    };
+  });
+  const openAll = document.getElementById('tc-open-all');
+  if (openAll) openAll.onclick = () => { allKeys.forEach(k => { openMap[k] = true; }); if (!filtering) saveTcView(tv); renderTestCases(view); };
+  const closeAll = document.getElementById('tc-close-all');
+  if (closeAll) closeAll.onclick = () => { allKeys.forEach(k => { openMap[k] = false; }); if (!filtering) saveTcView(tv); renderTestCases(view); };
+  const compactCb = document.getElementById('tc-compact');
+  if (compactCb) compactCb.onchange = () => { tv.compact = compactCb.checked; saveTcView(tv); renderTestCases(view); };
 
   // Bulk selection wiring
   view.querySelectorAll('[data-tc-select]').forEach(cb => cb.onclick = (e) => {
@@ -1517,16 +1636,19 @@ function openBulkEditModal(view) {
 
 function testCaseRow(tc, opts) {
   opts = opts || {};
-  const types = (tc.types || []).slice(0, 2).map(id => {
+  // Badges déjà affichés dans l'en-tête du dossier ou de la famille : pas répétés sur chaque ligne
+  const hideTypes = opts.hideTypes || [], hideDivs = opts.hideDivs || [];
+  const shownTypes = (tc.types || []).filter(id => !hideTypes.includes(id));
+  const types = shownTypes.slice(0, 2).map(id => {
     const t = TEST_TYPES.find(x => x.id === id);
     return t ? `<span class="badge">${escapeHtml(t.label)}</span>` : '';
   }).join('');
-  const moreTypes = (tc.types || []).length > 2 ? `<span class="badge">+${(tc.types || []).length - 2}</span>` : '';
+  const moreTypes = shownTypes.length > 2 ? `<span class="badge">+${shownTypes.length - 2}</span>` : '';
   const crudOp = tc.crud ? CRUD_OPS.find(o => o.id === tc.crud) : null;
   const crudPill = crudOp
     ? `<span class="crud-pill ${tc.crud}" title="${escapeHtml(crudOp.label)}">${crudOp.short}</span>`
     : `<span class="crud-pill none" title="Aucune opération CRUD définie">—</span>`;
-  const tcDivisions = (tc.divisionIds || []).map(did => (state.businessDivisions || []).find(d => d.id === did)).filter(Boolean);
+  const tcDivisions = (tc.divisionIds || []).filter(did => !hideDivs.includes(did)).map(did => (state.businessDivisions || []).find(d => d.id === did)).filter(Boolean);
   const divisionBadges = tcDivisions.map(d => `<span class="badge badge-accent" title="Division métier" style="font-size:11px;">${escapeHtml(d.name)}</span>`).join('');
   const jiraTickets = (tc.jiraTickets || []).filter(t => t.key);
   const jiraPills = jiraTickets.slice(0, 2).map(t => {
@@ -1557,7 +1679,7 @@ function testCaseRow(tc, opts) {
       <input type="checkbox" class="testcase-select" data-tc-select="${tc.id}" ${tcSelection.has(tc.id) ? 'checked' : ''} title="Sélectionner pour l'édition de masse">
       <div class="testcase-status ${tc.ready ? 'ready' : ''}" title="${tc.ready ? 'Prêt' : 'À préparer'}"></div>
       ${crudPill}
-      <div class="testcase-title" title="${escapeHtml(tc.title)}">${escapeHtml(tc.title || '(Sans titre)')}</div>
+      <div class="testcase-title" title="${escapeHtml(tc.title)}">${escapeHtml(opts.titleText || tc.title || '(Sans titre)')}</div>
       <div class="testcase-meta">${casePriorityBadge(tc.id)}${jiraPills}${moreJira}${divisionBadges}${types}${moreTypes}</div>
       <div class="testcase-step-count ${stepClass}" title="${escapeHtml(stepTooltip)}">${ICON.list}<span>${stepCount} étape${stepCount > 1 ? 's' : ''}</span></div>
       <div class="testcase-meta">${tc.estimatedTime ? ICON.clock + ' ' + formatMin(tc.estimatedTime) : ''}</div>
@@ -1565,9 +1687,9 @@ function testCaseRow(tc, opts) {
         ? `<span class="badge ${AUTO_STATUS_BADGE[tc.automationStatus]}" title="${escapeHtml(autoStatusMeta(tc.automationStatus).desc)}">${ICON.bot} ${escapeHtml(autoStatusMeta(tc.automationStatus).label)}</span>`
         : ''}</div>
       <div class="testcase-meta">${(tc.screenshots || []).length ? '<span class="badge">' + ICON.image + ' ' + tc.screenshots.length + '</span>' : ''}</div>
-      <div style="display:flex;gap:2px;">
-        <button class="btn-icon btn-ghost" data-tc-up="${tc.id}" ${opts.isFirst ? 'disabled' : ''} title="Monter">↑</button>
-        <button class="btn-icon btn-ghost" data-tc-down="${tc.id}" ${opts.isLast ? 'disabled' : ''} title="Descendre">↓</button>
+      <div class="testcase-actions">
+        <button class="btn-icon btn-ghost" data-tc-up="${tc.id}" data-swap="${opts.prevId || ''}" ${opts.prevId ? '' : 'disabled'} title="Monter">↑</button>
+        <button class="btn-icon btn-ghost" data-tc-down="${tc.id}" data-swap="${opts.nextId || ''}" ${opts.nextId ? '' : 'disabled'} title="Descendre">↓</button>
         <button class="btn-icon btn-ghost" data-edit-tc="${tc.id}" title="Modifier">${ICON.edit}</button>
         <button class="btn-icon btn-ghost" data-delete-tc="${tc.id}" title="Supprimer">${ICON.trash}</button>
       </div>

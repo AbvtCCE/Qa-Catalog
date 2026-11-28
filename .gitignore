@@ -3,3 +3,6 @@
 
 # Les données vivent dans le dépôt PRIVÉ AbvtCCE/Qa-Catalog-Data : ne jamais les remettre ici
 data.json
+
+# Exports complets du catalogue (bouton Exporter de la barre latérale) : ce sont des données
+qa-catalog-*.json

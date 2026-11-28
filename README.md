@@ -83,6 +83,10 @@ Sans configuration, les références restent du texte et les libellés sont neut
 
 Les onglets Mesurer et Maturité doivent rester utilisables par quelqu’un sans expérience de l’informatique, du test ou de la gestion de projet. Le « Mode guidé » (coché par défaut, mémorisé dans chaque navigateur) affiche un guide pas à pas, l’explication de chaque champ et de chaque indicateur (ce que c’est, où trouver le chiffre, un exemple), et chaque point de la check-list en clair avec une question à poser pour le vérifier. Décoché, ces aides restent accessibles sur demande. Les textes sont dans `guide.js` : ils ne citent aucun outil précis ; un nouveau point de la check-list doit y recevoir son explication.
 
+## Parcourir un gros catalogue
+
+Au-delà de 60 cas, les dossiers de Cas de tests s’ouvrent repliés, avec leur nombre de cas, de cas prêts et de cas sans étape. Dans un dossier, les cas dont le titre a le même préfixe avant « _ » (au moins 3, par exemple les variantes d’un call flow) forment une famille repliable ; les lignes n’affichent plus que la fin du titre. Les divisions et types communs à tout un dossier ou une famille sont affichés une fois dans son en-tête, pas sur chaque ligne. Une case dans l’en-tête sélectionne tout le groupe. Pendant une recherche ou un filtre, tout se déplie sur les résultats. L’affichage compact (par défaut) et les dossiers ouverts sont retenus par chaque navigateur (localStorage `qa-tc-view`).
+
 ## Échanger des cas de test (JSON, IA)
 
 Dans Cas de tests, « Exporter » produit un JSON lisible des cas sélectionnés, affichés ou de tous les cas. Les environnements, divisions et niveaux y sont désignés par leur nom, pas par leur identifiant : le fichier se réimporte dans ce catalogue ou dans un autre. Un bloc d’étapes garde son nom et ses étapes ; à l’import, il est référencé s’il existe, sinon ses étapes sont reprises.
