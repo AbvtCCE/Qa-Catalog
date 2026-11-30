@@ -35,6 +35,7 @@ Le navigateur lit et écrit `data.json` directement par l'API GitHub, avec le je
 | `assets/js/app/renderers.js` | Tous les écrans |
 | `assets/js/app/reports-export.js` | Exports, checklist testeur, spec imprimable |
 | `assets/js/app/testcase-exchange.js` | Échange de cas de test en JSON : export de 1 à n cas avec les blocs d’étapes, demandes pour une IA (modifier des cas ou en écrire), import qui crée ou remplace les cas et crée, modifie ou supprime les blocs |
+| `assets/js/app/ai-exchange.js` | Assistance IA des onglets Suites, Plans et Risques : demande avec tous les cas de test du catalogue, import de la réponse qui crée ou remplace les éléments, avec aperçu |
 | `assets/js/app/free-report.js` | Générateur de rapports |
 | `assets/js/app/maturity-data.js` | Les 112 points de la check-list QA d’après l’ISTQB (généré à partir de la page de la check-list, ne pas modifier à la main) |
 | `assets/js/app/maturity.js` | Onglet Maturité : profil (criticité, taille), questionnaire, scores, niveau indicatif d’après TMMi, plan d’amélioration par étapes, réévaluations |
@@ -101,6 +102,14 @@ Règles d’import :
 - le format version 1 (sans identifiants ni blocs séparés) se lit toujours.
 
 Format (version 2) : `{format: "qa-catalog-testcases", version: 2, stepBlocks: [{id, name, usedBy, steps} | {id, delete: true}], testCases: [{id, title, environments, interface, types, crud, estimatedMinutes, tickets, divisions, level, ready, automation, automationRef, steps: [{action, expected, screenshot} | {block: "Nom du bloc"}]}]}`.
+
+## Assistance IA pour les suites, les plans et les risques
+
+Les onglets Suites de tests, Plans de tests et Risques ont un bouton « Assistance IA ». La demande donne à l’IA tous les cas de test du catalogue en lecture (id, titre, dossier, environnements, types, divisions, priorité dérivée des risques, nombre d’étapes, ou les étapes si on coche l’option), les éléments existants avec leur id pour les modifier, ou une liste vide pour en créer, les valeurs permises et les règles du domaine (profondeur de test selon le risque, natures de plan, échelle likelihood × impact). Sa réponse se colle dans la même fenêtre : un aperçu montre ce qui sera créé ou remplacé, on décoche ce que l’on ne veut pas, puis on applique.
+
+Format : `{format: "qa-catalog-ai", version: 1, kind, testSuites | testPlans | productRisks, catalogTestCases, catalogTestSuites}`. Un élément dont l’id existe est remplacé sur place (un champ absent garde sa valeur ; les livraisons, critères, rapports et lignes de données d’un plan restent) ; sans id connu, il est créé (un risque reçoit le code suivant) ; un élément absent du fichier n’est pas touché ; la suppression se fait dans l’onglet. Les cas sont désignés par leur id, ou par leur titre exact s’il est unique. Les droits de chaque rôle s’appliquent.
+
+Dans Cas de tests, un clic sur une ligne ouvre le cas en lecture (étapes avec leurs blocs, risques, suites, plans, captures), avec Précédent et Suivant dans l’ordre de la liste ; « Modifier » ouvre le formulaire.
 
 ## Synchronisation
 

@@ -135,6 +135,7 @@ function renderRisks(view) {
       <div class="actions">
         <button class="btn" id="risk-copy" ${risks.length ? '' : 'disabled'} title="Colle le tableau dans un wiki, un e-mail ou un document">Copier l’analyse</button>
         <button class="btn" id="risk-regression" ${risks.length ? '' : 'disabled'}>Choisir les regression tests</button>
+        <button class="btn" id="risk-ai" title="Faire identifier ou revoir les risques par une IA, qui reçoit tous les cas de test">Assistance IA</button>
         <button class="btn btn-primary" id="risk-add" data-perm="risks:create">${ICON.plus}<span>Nouveau risque</span></button>
       </div>
     </div>
@@ -196,6 +197,7 @@ function renderRisks(view) {
   `;
 
   document.getElementById('risk-add').onclick = () => openRiskModal();
+  document.getElementById('risk-ai').onclick = () => openAiExchangeModal('risks');
   view.querySelectorAll('[data-edit-risk]').forEach(b => b.onclick = () => openRiskModal(b.dataset.editRisk));
   view.querySelectorAll('[data-delete-risk]').forEach(b => b.onclick = () => {
     confirmDialog('Supprimer ce risque ? Les test cases liés perdent la priorité qu’il leur donnait.', () => {

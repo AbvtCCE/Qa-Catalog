@@ -504,6 +504,7 @@ function renderTestCases(view) {
   const isOpen = (key, def) => (key in openMap ? openMap[key] : (filtering ? true : def));
   const groupMembers = {};
   const allKeys = [];
+  const displayOrder = []; // ordre des cas à l'écran (dossiers, familles), pour la vue en lecture
   const commonOf = (items, field) => (items.length < 2 ? [] : (items[0][field] || []).filter(id => items.every(c => (c[field] || []).includes(id))));
   const badgesOf = (divIds, typeIds) =>
     divIds.map(id => (state.businessDivisions || []).find(d => d.id === id)).filter(Boolean).map(d => `<span class="badge badge-accent">${escapeHtml(d.name)}</span>`).join('') +
@@ -538,6 +539,7 @@ function renderTestCases(view) {
       if (k && byFam[k].length >= 3) { if (!seen.has(k)) { seen.add(k); blocks.push({ family: k, items: byFam[k] }); } }
       else blocks.push({ item: c });
     });
+    blocks.forEach(b => displayOrder.push(...(b.item ? [b.item.id] : b.items.map(c => c.id))));
     const singles = blocks.filter(b => b.item).map(b => b.item);
     const famKeys = blocks.filter(b => b.family).map(b => key + '|' + b.family);
     allKeys.push(...famKeys);
@@ -696,6 +698,11 @@ function renderTestCases(view) {
   }
 
   view.querySelectorAll('[data-edit-tc]').forEach(b => b.onclick = () => openTestCaseModal(b.dataset.editTc));
+  // Clic sur une ligne : vue en lecture ; Précédent et Suivant suivent la liste affichée
+  view.querySelectorAll('[data-tc-row]').forEach(row => row.onclick = (e) => {
+    if (e.target.closest('input, button, a, select, label')) return;
+    openTestCaseView(row.dataset.tcRow, displayOrder);
+  });
   view.querySelectorAll('[data-delete-tc]').forEach(b => b.onclick = () => {
     confirmDialog('Supprimer ce cas de test ? Il sera retiré des suites et plans.', () => {
       const id = b.dataset.deleteTc;
@@ -1693,7 +1700,7 @@ function testCaseRow(tc, opts) {
       : `${stepCount} étape${stepCount > 1 ? 's' : ''}`);
 
   return `
-    <div class="testcase-row${tcSelection.has(tc.id) ? ' selected' : ''}">
+    <div class="testcase-row${tcSelection.has(tc.id) ? ' selected' : ''}" data-tc-row="${tc.id}" title="Cliquer pour voir le cas">
       <input type="checkbox" class="testcase-select" data-tc-select="${tc.id}" ${tcSelection.has(tc.id) ? 'checked' : ''} title="Sélectionner pour l'édition de masse">
       <div class="testcase-status ${tc.ready ? 'ready' : ''}" title="${tc.ready ? 'Prêt' : 'À préparer'}"></div>
       ${crudPill}
@@ -1713,6 +1720,97 @@ function testCaseRow(tc, opts) {
       </div>
     </div>
   `;
+}
+
+/* Vue en lecture d'un cas de test : ce qu'il vérifie et comment, sans formulaire.
+   ids = les cas affichés dans la liste, pour passer au précédent ou au suivant. */
+function openTestCaseView(id, ids) {
+  const tc = state.testCases.find(c => c.id === id);
+  if (!tc) return;
+  const list = (ids || []).filter(x => state.testCases.some(c => c.id === x));
+  const pos = list.indexOf(id);
+  const label = (arr, xid) => ((arr || []).find(x => x.id === xid) || {});
+  const badges = (items, cls) => items.map(t => `<span class="badge ${cls || ''}">${escapeHtml(t)}</span>`).join(' ');
+  const envs = (tc.environmentIds || []).map(eid => label(state.environments, eid).title).filter(Boolean);
+  const divs = (tc.divisionIds || []).map(did => label(state.businessDivisions, did).name).filter(Boolean);
+  const types = (tc.types || []).map(t => label(TEST_TYPES, t).label).filter(Boolean);
+  const crud = tc.crud ? label(CRUD_OPS, tc.crud) : null;
+  const level = tc.minLevelId ? label(state.testerLevels, tc.minLevelId).name : '';
+  const risks = typeof risksForCase === 'function' ? risksForCase(tc.id) : [];
+  const auto = autoStatusMeta(tc.automationStatus || 'manual');
+  const tickets = (tc.jiraTickets || []).filter(t => t.key).map(t => {
+    const url = jiraUrlFor(t.key);
+    const txt = escapeHtml(t.key) + (t.summary ? ` <span style="color:var(--text-muted);">${escapeHtml(t.summary)}</span>` : '');
+    return url ? `<a class="jira-pill" href="${escapeHtml(url)}" target="_blank" rel="noopener">${txt}<span class="ext-icon">${ICON.externalLink}</span></a>` : `<span class="jira-pill">${txt}</span>`;
+  }).join(' ');
+  const suites = state.testSuites.filter(s => (s.testCaseIds || []).includes(tc.id));
+  const plans = state.testPlans.filter(p => collectPlanCases(migratePlan(p), true).some(c => c.id === tc.id));
+  const linked = (tc.linkedCaseIds || []).map(lid => state.testCases.find(c => c.id === lid)).filter(Boolean);
+  const field = (name, html) => (html ? `<div class="tcv-field"><div class="tcv-label">${name}</div><div class="tcv-value">${html}</div></div>` : '');
+
+  // Étapes : les blocs gardent leur nom, la numérotation continue
+  let n = 0;
+  const stepRow = (s, inBlock) => `<tr class="${inBlock ? 'tcv-in-block' : ''}">
+    <td class="tcv-num">${++n}</td>
+    <td>${renderStepText(s.action) || '<span style="color:var(--text-muted);">—</span>'}</td>
+    <td>${renderStepText(s.expected) || '<span style="color:var(--text-muted);">—</span>'}</td>
+    <td class="tcv-shot">${s.requiresScreenshot ? `<span title="Capture d’écran demandée au testeur">${ICON.image}</span>` : ''}</td></tr>`;
+  const stepsHtml = (tc.steps || []).map(s => {
+    if (s && s.type === 'block') {
+      const block = (state.stepBlocks || []).find(b => b.id === s.blockId);
+      if (!block) return `<tr><td class="tcv-num"></td><td colspan="3" style="color:#8a3a2c;">Bloc supprimé</td></tr>`;
+      return `<tr class="tcv-block-head"><td></td><td colspan="3">${ICON.layers} Bloc « ${escapeHtml(block.name)} »</td></tr>`
+        + (block.steps || []).filter(bs => bs.type !== 'block').map(bs => stepRow(bs, true)).join('');
+    }
+    return s && ((s.action || '').trim() || (s.expected || '').trim()) ? stepRow(s, false) : '';
+  }).join('');
+
+  const body = `
+    <div class="tcv-head">
+      <div class="tcv-title">${escapeHtml(tc.title || '(Sans titre)')}</div>
+      <div class="tcv-badges">
+        <span class="badge ${tc.ready ? 'badge-success' : ''}">${tc.ready ? 'Prêt' : 'À préparer'}</span>
+        ${casePriorityBadge(tc.id)}
+        ${tc.isInterface ? '<span class="badge badge-primary">Interface</span>' : ''}
+        ${tc.estimatedTime ? `<span class="badge">${ICON.clock} ${escapeHtml(formatMin(tc.estimatedTime))}</span>` : ''}
+      </div>
+    </div>
+    <div class="tcv-grid">
+      ${field('Dossier', escapeHtml(folderOf(tc).name))}
+      ${field('Environnements', badges(envs))}
+      ${field('Types', badges(types))}
+      ${field('Opération', crud ? escapeHtml(crud.label) : '')}
+      ${field('Divisions métier', badges(divs, 'badge-accent'))}
+      ${field('Niveau requis', escapeHtml(level || ''))}
+      ${field('Automatisation', `${escapeHtml(auto.label)} ${autoRefHtml(tc)}`)}
+      ${field(escapeHtml(ticketsLabel()), tickets)}
+      ${field('Risques', risks.map(r => `<span class="badge ${riskClassMeta(riskClass(r)).badge}" title="${escapeHtml(r.title)}">${escapeHtml(r.code)}</span> ${escapeHtml(r.title)}`).join('<br>'))}
+      ${field('Suites', escapeHtml(suites.map(s => s.title).join(' · ')))}
+      ${field('Plans', escapeHtml(plans.map(p => p.title).join(' · ')))}
+      ${field('Cas liés', linked.map(c => `<a href="#" data-tcv-open="${c.id}">${escapeHtml(c.title)}</a>`).join(' · '))}
+    </div>
+    <div class="tcv-section">Étapes</div>
+    ${stepsHtml
+      ? `<table class="tcv-steps"><thead><tr><th>#</th><th>Action</th><th>Résultat attendu</th><th></th></tr></thead><tbody>${stepsHtml}</tbody></table>`
+      : '<p style="color:#8a3a2c;font-size:13px;margin:0;">Aucune étape : ce cas n’est pas encore exécutable.</p>'}
+    ${(tc.screenshots || []).length ? `<div class="tcv-section">Captures d’écran</div>
+      <div class="tcv-shots">${tc.screenshots.map((s, i) => `<img src="${s.data}" alt="${escapeHtml(s.name || '')}" data-tcv-shot="${i}" title="${escapeHtml(s.name || '')}">`).join('')}</div>` : ''}`;
+  const canEdit = !window.QAPerm || QAPerm.can('update', 'testcases');
+  openModal(list.length > 1 && pos >= 0 ? `Cas de test · ${pos + 1} sur ${list.length}` : 'Cas de test', body, `
+    ${list.length > 1 && pos >= 0 ? `<button class="btn" id="tcv-prev" ${pos > 0 ? '' : 'disabled'}>← Précédent</button><button class="btn" id="tcv-next" ${pos < list.length - 1 ? '' : 'disabled'}>Suivant →</button>` : ''}
+    <span style="flex:1;"></span>
+    <button class="btn" data-close-modal>Fermer</button>
+    ${canEdit ? `<button class="btn btn-primary" id="tcv-edit">${ICON.edit}<span>Modifier</span></button>` : ''}
+  `, (b) => {
+    document.getElementById('modal').classList.add('modal-wide');
+    b.querySelectorAll('[data-tcv-shot]').forEach(img => img.onclick = () => openImageViewer(img.src));
+    b.querySelectorAll('[data-tcv-open]').forEach(a => a.onclick = (e) => { e.preventDefault(); openTestCaseView(a.dataset.tcvOpen, list); });
+    const prev = document.getElementById('tcv-prev'), next = document.getElementById('tcv-next');
+    if (prev) prev.onclick = () => openTestCaseView(list[pos - 1], list);
+    if (next) next.onclick = () => openTestCaseView(list[pos + 1], list);
+    const edit = document.getElementById('tcv-edit');
+    if (edit) edit.onclick = () => openTestCaseModal(tc.id);
+  });
 }
 
 function openTestCaseModal(id) {
@@ -2314,6 +2412,7 @@ function renderTestSuites(view) {
         <div class="subtitle">Catégorisation et environnement dérivés des cas. Glisser pour ordonner l'exécution.</div>
       </div>
       <div class="actions">
+        <button class="btn" id="ai-suites" title="Faire créer ou modifier les suites par une IA, qui reçoit tous les cas de test">Assistance IA</button>
         <button class="btn btn-primary" id="add-suite" data-perm="testsuites:create">${ICON.plus}<span>Nouvelle suite</span></button>
       </div>
     </div>
@@ -2368,6 +2467,7 @@ function renderTestSuites(view) {
   `;
 
   document.getElementById('add-suite').onclick = () => openTestSuiteModal();
+  document.getElementById('ai-suites').onclick = () => openAiExchangeModal('suites');
   view.querySelectorAll('[data-checklist-suite]').forEach(b => b.onclick = () => openChecklistModal('suite', b.dataset.checklistSuite));
   view.querySelectorAll('[data-edit-suite]').forEach(b => b.onclick = () => openTestSuiteModal(b.dataset.editSuite));
   view.querySelectorAll('[data-delete-suite]').forEach(b => b.onclick = () => {
@@ -2691,6 +2791,7 @@ function renderTestPlans(view) {
       <div class="actions">
         <button class="btn" id="export-plan-csv" ${plans.length === 0 ? 'disabled' : ''}>${ICON.export}<span>Export CSV</span></button>
         <button class="btn" id="export-plan" ${plans.length === 0 ? 'disabled' : ''}>${ICON.print}<span>Spec imprimable</span></button>
+        <button class="btn" id="ai-plans" title="Faire créer ou modifier les plans par une IA, qui reçoit tous les cas de test et les suites">Assistance IA</button>
         <button class="btn btn-primary" id="add-plan" data-perm="testplans:create">${ICON.plus}<span>Nouveau plan</span></button>
       </div>
     </div>
@@ -2794,6 +2895,7 @@ function renderTestPlans(view) {
   `;
 
   document.getElementById('add-plan').onclick = () => openTestPlanModal();
+  document.getElementById('ai-plans').onclick = () => openAiExchangeModal('plans');
   if (plans.length > 0) document.getElementById('export-plan').onclick = () => exportSpecChooser();
   if (plans.length > 0) document.getElementById('export-plan-csv').onclick = () => exportPlanCsvChooser();
   view.querySelectorAll('[data-plan-change]').forEach(b => b.onclick = () => openPlanCriteriaModal(b.dataset.planChange));

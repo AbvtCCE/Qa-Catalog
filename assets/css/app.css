@@ -457,6 +457,25 @@
   .wr-preview table { margin: 0 0 6px; font-size: 12.5px; }
   .wr-preview small { color: var(--text-muted); }
 
+  /* Vue en lecture d'un cas de test */
+  .testcase-row[data-tc-row] { cursor: pointer; }
+  .tcv-head { margin-bottom: 14px; }
+  .tcv-title { font-size: 18px; font-weight: 600; line-height: 1.35; margin-bottom: 6px; overflow-wrap: anywhere; }
+  .tcv-badges { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .tcv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px 20px; margin-bottom: 16px; }
+  .tcv-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); margin-bottom: 3px; }
+  .tcv-value { font-size: 13px; line-height: 1.5; }
+  .tcv-section { font-size: 13px; font-weight: 600; margin: 14px 0 8px; }
+  .tcv-steps { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .tcv-steps th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-muted); padding: 6px 8px; border-bottom: 1px solid var(--border-strong); }
+  .tcv-steps td { padding: 7px 8px; border-bottom: 1px solid var(--border); vertical-align: top; line-height: 1.45; }
+  .tcv-steps .tcv-num { width: 28px; color: var(--text-muted); }
+  .tcv-steps .tcv-shot { width: 24px; color: var(--text-muted); }
+  .tcv-block-head td { background: var(--surface-soft); font-size: 12px; font-weight: 600; color: var(--text-soft); }
+  .tcv-in-block td:nth-child(2) { border-left: 3px solid var(--primary-soft); }
+  .tcv-shots { display: flex; gap: 8px; flex-wrap: wrap; }
+  .tcv-shots img { width: 140px; height: 90px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: zoom-in; }
+
   /* Bandeau « nouvelle version publiée » (main.js) */
   .update-banner {
     position: fixed;
