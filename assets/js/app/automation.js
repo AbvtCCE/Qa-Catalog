@@ -81,6 +81,217 @@ function automationRow(c, monthIso) {
   return { execs, manual, maint, saved, alarm: maint > 0 && maint > saved };
 }
 
+/* ===== Contexte pour démarrer =====
+   La fenêtre « Ouvrir » de l'inventaire et des candidats commence par ce que le catalogue sait
+   du test case pour commencer (ou reprendre) son automatisation : où il tourne (dossier,
+   environnements et adresses), pourquoi il compte (risques, tickets, suites et plans), son
+   parcours (étapes, blocs partagés avec d'autres cas), ses test data, les anomalies connues,
+   les dernières exécutions, et ce qui manque encore. Le brief se copie pour un ticket, un
+   développeur ou une IA. Rien n'est saisi ici : tout vient du test case et de ses liens. */
+const autoPlural = (n, one, many) => `${n} ${n > 1 ? (many || one + 's') : one}`;
+function autoEnvAddrHtml(e) {
+  const a = String(e.address || '').trim();
+  if (!a) return '';
+  return /^https?:\/\//i.test(a)
+    ? `<a href="${escapeHtml(a)}" target="_blank" rel="noopener">${escapeHtml(a)}</a>`
+    : `<code>${escapeHtml(a)}</code>`;
+}
+/* Ce qui suffit à la ligne du tableau : environnements, étapes, blocs, test data, manques. */
+function autoCaseBasics(c) {
+  const envs = (c.environmentIds || []).map(id => state.environments.find(e => e.id === id)).filter(Boolean);
+  const steps = caseStepList(c);
+  const stepItems = steps.filter(x => x.step);
+  const blocks = steps.filter(x => x.blockHead).map(x => x.blockHead);
+  const data = [];
+  requiredColumnsForCase(c).forEach((cols, tableId) => {
+    const table = (state.dataTables || []).find(t => t.id === tableId);
+    const names = [...cols].map(cid => ((table ? table.columns || [] : []).find(x => x.id === cid) || {}).name);
+    data.push({ table, columns: names.filter(Boolean), missing: !table || names.some(n => !n), rows: table ? validRowIndices(table, cols).length : 0 });
+  });
+  const gaps = [];
+  if (!stepItems.length) gaps.push('Aucune étape : décrivez le parcours dans le test case avant de l’automatiser.');
+  const noExp = stepItems.filter(x => !String(x.step.expected || '').trim()).map(x => x.num);
+  if (stepItems.length && noExp.length) gaps.push(`${noExp.length > 1 ? 'Étapes' : 'Étape'} ${noExp.join(', ')} sans résultat attendu : le script ne saura pas quoi vérifier.`);
+  if (steps.some(x => x.missingBlock)) gaps.push('Un bloc d’étapes a été supprimé : le parcours est incomplet.');
+  if (!envs.length) gaps.push('Aucun environnement : indiquez sur quel système le test tourne.');
+  envs.filter(e => !String(e.address || '').trim()).forEach(e => gaps.push(`Adresse de « ${e.title} » à renseigner (onglet Environnements).`));
+  if (data.some(d => d.missing)) gaps.push('Une variable renvoie à une table ou une colonne de test data supprimée.');
+  data.filter(d => !d.missing && !d.rows).forEach(d => gaps.push(`Table « ${d.table.name} » : aucune ligne complète pour ${d.columns.join(', ')}.`));
+  if (['automated', 'flaky'].includes(c.automationStatus) && !String(c.automationRef || '').trim()) gaps.push(`Référence du script dans ${autoToolLabel()} à renseigner (onglet Suivi).`);
+  return { envs, steps, stepItems, blocks, data, gaps };
+}
+/* Tout le contexte, pour la fenêtre et le brief. */
+function autoCaseContext(c) {
+  const b = autoCaseBasics(c);
+  const name = (arr, id, key) => ((arr || []).find(x => x.id === id) || {})[key || 'name'];
+  const blockUse = new Map(b.blocks.map(bl => {
+    const others = state.testCases.filter(o => o.id !== c.id && (o.steps || []).some(s => s && s.type === 'block' && s.blockId === bl.id));
+    const count = ids => others.filter(o => ids.includes(o.automationStatus || 'manual')).length;
+    return [bl.id, { others: others.length, automated: count(['automated', 'flaky']), candidate: count(['candidate']) }];
+  }));
+  const dateOf = a => String(a.detectedAt || a.createdAt || '');
+  const anomalies = (state.anomalies || []).filter(a => (a.testCaseIds || []).includes(c.id))
+    .map(a => ({ a, open: (ANOMALY_STATES.find(s => s.id === a.state) || {}).kind !== 'closed' }))
+    .sort((x, y) => (y.open - x.open) || dateOf(y.a).localeCompare(dateOf(x.a)));
+  const runs = [];
+  (state.testRuns || []).forEach(r => (r.results || []).forEach(x => { if (x.caseId === c.id) runs.push({ run: r, res: x }); }));
+  const runDate = r => String(r.exportedAt || r.importedAt || '');
+  runs.sort((x, y) => runDate(y.run).localeCompare(runDate(x.run)));
+  return Object.assign(b, {
+    folder: folderOf(c).name,
+    divisions: (c.divisionIds || []).map(id => name(state.businessDivisions, id)).filter(Boolean),
+    types: (c.types || []).map(t => name(TEST_TYPES, t, 'label')).filter(Boolean),
+    crud: c.crud ? name(CRUD_OPS, c.crud, 'label') || '' : '',
+    level: c.minLevelId ? name(state.testerLevels, c.minLevelId) || '' : '',
+    manual: caseManualMinutes(c),
+    risks: risksForCase(c.id),
+    tickets: (c.jiraTickets || []).filter(t => t && t.key),
+    suites: state.testSuites.filter(s => (s.testCaseIds || []).includes(c.id)),
+    plans: state.testPlans.filter(p => collectPlanCases(migratePlan(p), true).some(x => x.id === c.id)),
+    linked: (c.linkedCaseIds || []).map(id => state.testCases.find(x => x.id === id)).filter(Boolean),
+    blockUse, anomalies, runs: runs.slice(0, 5), runCount: runs.length,
+  });
+}
+/* Remarque sur un bloc : le mutualiser s'il sert ailleurs. */
+function autoBlockNote(u) {
+  if (!u || !u.others) return 'utilisé par ce cas seulement';
+  const parts = [u.automated ? autoPlural(u.automated, 'automatisé') : '', u.candidate ? autoPlural(u.candidate, 'candidat') : ''].filter(Boolean);
+  return `aussi dans ${autoPlural(u.others, 'autre cas', 'autres cas')}${parts.length ? ` (${parts.join(', ')})` : ''} : à coder une fois, en fonction réutilisable`;
+}
+const autoManualText = m => (m.minutes ? formatMin(m.minutes) + (m.measured ? ` (médiane de ${autoPlural(m.samples, 'mesure')})` : ' (estimée)') : '');
+function autoAnomalyText({ a }) {
+  const sev = (ANOMALY_SEVERITIES.find(s => s.id === a.severity) || {}).label;
+  const st = (ANOMALY_STATES.find(s => s.id === a.state) || {}).label;
+  return [sev, st, a.title].filter(Boolean).join(' · ') + (a.workaround ? ` · contournement : ${a.workaround}` : '');
+}
+function autoRunText({ run, res }) {
+  const out = (RUN_OUTCOMES.find(o => o.id === res.outcome) || {}).label || res.outcome;
+  const bits = [runDateLabel(run), out + (res.blockedReason && BLOCKED_REASON_LABELS[res.blockedReason] ? ` (${BLOCKED_REASON_LABELS[res.blockedReason]})` : '')];
+  if (typeof res.durationMin === 'number') bits.push(formatMin(res.durationMin));
+  if (run.tester) bits.push(run.tester);
+  const cut = t => (String(t).length > 200 ? String(t).slice(0, 199) + '…' : String(t));
+  if (res.remarks) bits.push(`« ${cut(res.remarks)} »`);
+  (res.stepRemarks || []).slice(0, 3).forEach(s => bits.push(`étape ${s.step} : « ${cut(s.remarks)} »`));
+  return bits.join(' · ');
+}
+
+/* Le brief, en données simples : il sert au texte et au HTML copiés. */
+function autoBrief(c, ctx) {
+  const plain = t => String(t || '').replace(/\{\{([^}.]+)\.([^}]+)\}\}/g, (m, tid, cid) => {
+    const f = findColumn(tid, cid);
+    return f ? `{{${f.table.name}.${f.column.name}}}` : '{{variable supprimée}}';
+  });
+  const head = [
+    ['Dossier', ctx.folder],
+    ['Environnements', ctx.envs.map(e => e.title + (String(e.address || '').trim() ? ` (${e.address.trim()})` : ' (adresse à renseigner)')).join(' ; ')],
+    ['Divisions métier', ctx.divisions.join(', ')],
+    ['Type', [...ctx.types, ctx.crud].filter(Boolean).join(', ')],
+    ['Niveau requis', ctx.level],
+    ['Durée à la main', autoManualText(ctx.manual)],
+    ['Risques', ctx.risks.map(r => `${r.code} (${riskClassMeta(riskClass(r)).label.toLowerCase()}) ${r.title}`).join(' ; ')],
+    [ticketsLabel(), ctx.tickets.map(t => t.key + (t.summary ? ' ' + t.summary : '')).join(' ; ')],
+    ['Joué dans', [...ctx.suites.map(s => `suite « ${s.title} »`), ...ctx.plans.map(p => `plan « ${p.title} »`)].join(' ; ')],
+    ['Cas liés', ctx.linked.map(x => x.title).join(' ; ')],
+    ['Automatisation', autoStatusMeta(c.automationStatus || 'manual').label + (c.automationRef ? ` · référence ${c.automationRef}` : '')],
+  ].filter(x => x[1]);
+  const steps = ctx.steps.map(x => (x.missingBlock ? { kind: 'missing' }
+    : x.blockHead ? { kind: 'block', name: x.blockHead.name, note: autoBlockNote(ctx.blockUse.get(x.blockHead.id)) }
+    : { kind: 'step', num: x.num, action: plain(x.step.action), expected: plain(x.step.expected), shot: !!x.step.requiresScreenshot }));
+  const sections = [
+    { title: 'Test data', items: ctx.data.map(d => (d.missing ? 'Variable vers une table ou une colonne supprimée' : `Table « ${d.table.name} » : ${d.columns.join(', ')} · ${autoPlural(d.rows, 'ligne complète', 'lignes complètes')}`)) },
+    { title: 'Anomalies connues', items: ctx.anomalies.map(autoAnomalyText) },
+    { title: 'Dernières exécutions', items: ctx.runs.map(autoRunText) },
+  ].filter(s => s.items.length);
+  return { head, steps, sections };
+}
+function autoBriefText(c, ctx) {
+  const m = autoBrief(c, ctx);
+  const ind = t => String(t).replace(/\n/g, '\n   ');
+  const L = [`Automatiser : ${c.title || '(sans titre)'}`, ''];
+  m.head.forEach(([k, v]) => L.push(`${k} : ${v}`));
+  if (ctx.gaps.length) { L.push('', 'À compléter avant de commencer :'); ctx.gaps.forEach(g => L.push('- ' + g)); }
+  L.push('', 'Étapes :');
+  if (!m.steps.length) L.push('(aucune)');
+  m.steps.forEach(s => {
+    if (s.kind === 'missing') L.push('[Bloc supprimé]');
+    else if (s.kind === 'block') L.push(`[Bloc « ${s.name} » : ${s.note}]`);
+    else {
+      L.push(`${s.num}. ${ind(s.action || '—')}`);
+      if (s.expected) L.push(`   Attendu : ${ind(s.expected)}`);
+      if (s.shot) L.push('   Capture d’écran demandée');
+    }
+  });
+  m.sections.forEach(s => { L.push('', s.title + ' :'); s.items.forEach(i => L.push('- ' + i)); });
+  return L.join('\n');
+}
+function autoBriefHtml(c, ctx) {
+  const m = autoBrief(c, ctx);
+  const e = t => escapeHtml(t).replace(/\n/g, '<br>');
+  const cell = 'border:1px solid #ccc;padding:4px 8px;vertical-align:top;';
+  return `<h2>Automatiser : ${e(c.title || '(sans titre)')}</h2>
+    ${m.head.map(([k, v]) => `<p style="margin:0 0 4px;"><strong>${e(k)} :</strong> ${e(v)}</p>`).join('')}
+    ${ctx.gaps.length ? `<h3>À compléter avant de commencer</h3><ul>${ctx.gaps.map(g => `<li>${e(g)}</li>`).join('')}</ul>` : ''}
+    <h3>Étapes</h3>
+    ${m.steps.length ? `<table style="border-collapse:collapse;"><thead><tr><th style="${cell}background:#f4f5f7;">#</th><th style="${cell}background:#f4f5f7;">Action</th><th style="${cell}background:#f4f5f7;">Résultat attendu</th></tr></thead><tbody>
+      ${m.steps.map(s => (s.kind === 'step'
+        ? `<tr><td style="${cell}">${s.num}</td><td style="${cell}">${e(s.action)}</td><td style="${cell}">${e(s.expected)}${s.shot ? '<br><em>Capture d’écran demandée</em>' : ''}</td></tr>`
+        : `<tr><td colspan="3" style="${cell}background:#f4f5f7;"><strong>${s.kind === 'block' ? `Bloc « ${e(s.name)} »` : 'Bloc supprimé'}</strong>${s.note ? ' · ' + e(s.note) : ''}</td></tr>`)).join('')}
+    </tbody></table>` : '<p>(aucune)</p>'}
+    ${m.sections.map(s => `<h3>${e(s.title)}</h3><ul>${s.items.map(i => `<li>${e(i)}</li>`).join('')}</ul>`).join('')}`;
+}
+
+/* Onglet « Contexte pour démarrer » de la fenêtre. */
+function autoContextHtml(c, ctx) {
+  const field = (label, html) => (html ? `<div class="tcv-field"><div class="tcv-label">${label}</div><div class="tcv-value">${html}</div></div>` : '');
+  const badges = (items, cls) => items.map(t => `<span class="badge ${cls || ''}">${escapeHtml(t)}</span>`).join(' ');
+  const tickets = ctx.tickets.map(t => {
+    const url = jiraUrlFor(t.key);
+    const txt = escapeHtml(t.key) + (t.summary ? ` <span style="color:var(--text-muted);">${escapeHtml(t.summary)}</span>` : '');
+    return url ? `<a class="jira-pill" href="${escapeHtml(url)}" target="_blank" rel="noopener">${txt}<span class="ext-icon">${ICON.externalLink}</span></a>` : `<span class="jira-pill">${txt}</span>`;
+  }).join(' ');
+  const playedIn = [...ctx.suites.map(s => `Suite « ${escapeHtml(s.title)} »`), ...ctx.plans.map(p => `Plan « ${escapeHtml(p.title)} »`)].join('<br>');
+  return `
+    <div class="tcv-grid">
+      ${field('Dossier', escapeHtml(ctx.folder))}
+      ${field('Environnements', ctx.envs.map(e => `<div>${escapeHtml(e.title)} · ${autoEnvAddrHtml(e) || '<span class="auto-miss">adresse à renseigner</span>'}</div>`).join(''))}
+      ${field('Divisions métier', badges(ctx.divisions, 'badge-accent'))}
+      ${field('Type', badges([...ctx.types, ctx.crud].filter(Boolean)))}
+      ${field('Niveau requis', escapeHtml(ctx.level))}
+      ${field('Durée à la main', escapeHtml(autoManualText(ctx.manual)))}
+      ${field('Risques', ctx.risks.map(r => `<span class="badge ${riskClassMeta(riskClass(r)).badge}">${escapeHtml(r.code)}</span> ${escapeHtml(r.title)}`).join('<br>'))}
+      ${field(escapeHtml(ticketsLabel()), tickets)}
+      ${field('Joué dans', playedIn)}
+      ${field('Cas liés', escapeHtml(ctx.linked.map(x => x.title).join(' · ')))}
+    </div>
+    ${ctx.gaps.length
+      ? `<div class="auto-gaps"><strong>À compléter avant de commencer</strong><ul>${ctx.gaps.map(g => `<li>${escapeHtml(g)}</li>`).join('')}</ul></div>`
+      : '<div class="auto-gaps auto-gaps-ok">Rien ne manque pour démarrer : chaque étape a un résultat attendu et chaque environnement une adresse.</div>'}
+    <div class="tcv-section">Parcours · ${autoPlural(ctx.stepItems.length, 'étape')}${ctx.blocks.length ? `, dont ${autoPlural(ctx.blocks.length, 'bloc')} d’étapes` : ''}</div>
+    ${caseStepsTableHtml(c, bl => escapeHtml(autoBlockNote(ctx.blockUse.get(bl.id)))) || '<p class="auto-muted">Aucune étape.</p>'}
+    <div class="tcv-section">Test data</div>
+    ${ctx.data.length
+      ? `<ul class="auto-list">${ctx.data.map(d => (d.missing
+        ? '<li class="auto-miss">Variable vers une table ou une colonne supprimée</li>'
+        : `<li>Table « ${escapeHtml(d.table.name)} » : ${escapeHtml(d.columns.join(', '))} · <span class="${d.rows ? '' : 'auto-miss'}">${autoPlural(d.rows, 'ligne complète', 'lignes complètes')}</span></li>`)).join('')}</ul>`
+      : '<p class="auto-muted">Pas de variable : les valeurs sont écrites dans les étapes.</p>'}
+    ${ctx.anomalies.length ? `<div class="tcv-section">Anomalies connues · ${autoPlural(ctx.anomalies.filter(x => x.open).length, 'ouverte')}</div>
+      <ul class="auto-list">${ctx.anomalies.slice(0, 8).map(x => `<li class="${x.open ? '' : 'auto-closed'}">${escapeHtml(autoAnomalyText(x))}</li>`).join('')}</ul>` : ''}
+    ${ctx.runs.length ? `<div class="tcv-section">Dernières exécutions${ctx.runCount > ctx.runs.length ? ` · ${ctx.runs.length} sur ${ctx.runCount}` : ''}</div>
+      <ul class="auto-list">${ctx.runs.map(x => `<li>${escapeHtml(autoRunText(x))}</li>`).join('')}</ul>` : ''}
+    ${(c.screenshots || []).length ? `<div class="tcv-section">Captures d’écran</div>
+      <div class="tcv-shots">${c.screenshots.map(s => `<img src="${s.data}" alt="${escapeHtml(s.name || '')}" data-ac-shot title="${escapeHtml(s.name || '')}">`).join('')}</div>` : ''}`;
+}
+/* Cellule « Test case » de l'inventaire et des candidats : titre cliquable et ligne de contexte. */
+function autoTitleCellHtml(c) {
+  const b = autoCaseBasics(c);
+  const divs = (c.divisionIds || []).map(id => ((state.businessDivisions || []).find(d => d.id === id) || {}).name).filter(Boolean);
+  const bits = [escapeHtml(folderOf(c).name),
+    autoPlural(b.stepItems.length, 'étape') + (b.blocks.length ? ', dont ' + b.blocks.map(x => `bloc « ${escapeHtml(x.name)} »`).join(', ') : '')];
+  if (divs.length) bits.push(escapeHtml(divs.join(', ')));
+  if (b.gaps.length) bits.push(`<span class="auto-miss" title="${escapeHtml(b.gaps.join('\n'))}">${autoPlural(b.gaps.length, 'point')} à compléter</span>`);
+  return `<a href="#" class="auto-title" data-auto-open="${c.id}">${escapeHtml(c.title || '(sans titre)')}</a> ${autoRefHtml(c)}<div class="auto-ctx-line">${bits.join(' · ')}</div>`;
+}
+
 function automationPageHtml(monthIso) {
   const s = autoSettings();
   const cell = 'border:1px solid #ccc;padding:4px 8px;vertical-align:top;';
@@ -93,11 +304,12 @@ function automationPageHtml(monthIso) {
     <ul><li>But : ${txt(s.goal || '[…]')}</li><li>Scope : ${txt(s.scope || '[…]')}</li><li>Ce qui reste manuel, et pourquoi : ${txt(s.staysManual || '[…]')}</li>
       <li>Outils et test environments : ${txt(s.toolsEnvs || toolName('automation') || '[…]')}</li><li>Parties prenantes : ${txt(s.stakeholders || '[…]')}</li></ul>
     <h2>Inventaire (${escapeHtml(monthIso)})</h2>
-    <table style="border-collapse:collapse;"><thead><tr>${['Test case', 'Processus', 'Risk level', 'Exécutions par mois', 'Durée à la main', 'Maintenance ce mois', 'Flaky', 'Décision'].map(h => `<th style="${th}">${h}</th>`).join('')}</tr></thead>
+    <table style="border-collapse:collapse;"><thead><tr>${['Test case', 'Dossier', 'Processus', 'Risk level', 'Exécutions par mois', 'Durée à la main', 'Maintenance ce mois', 'Flaky', 'Décision'].map(h => `<th style="${th}">${h}</th>`).join('')}</tr></thead>
     <tbody>${inv.map(c => {
       const r = automationRow(c, monthIso);
       const rc = caseRiskClass(c.id);
       return `<tr><td style="${cell}">${escapeHtml(c.title)}${c.automationRef ? ` (${escapeHtml(c.automationRef)})` : ''}</td>
+        <td style="${cell}">${escapeHtml(folderOf(c).name)}</td>
         <td style="${cell}">${escapeHtml((c.divisionIds || []).map(id => ((state.businessDivisions || []).find(d => d.id === id) || {}).name).filter(Boolean).join(', '))}</td>
         <td style="${cell}">${rc ? escapeHtml(riskClassMeta(rc).label) : '–'}</td><td style="${cell}">${r.execs || '–'}</td>
         <td style="${cell}">${r.manual.minutes ? escapeHtml(formatMin(r.manual.minutes)) : '–'}</td><td style="${cell}">${r.maint ? escapeHtml(formatMin(r.maint)) : '–'}</td>
@@ -180,7 +392,7 @@ function renderAutomation(view) {
           <tbody>${rows.map(({ c, r }) => {
             const rc = caseRiskClass(c.id);
             return `<tr>
-              <td style="${td}">${escapeHtml(c.title || '(sans titre)')} ${autoRefHtml(c)}</td>
+              <td style="${td}">${autoTitleCellHtml(c)}</td>
               <td style="${td}">${rc ? `<span class="badge ${riskClassMeta(rc).badge}">${riskClassMeta(rc).label}</span>` : '–'}</td>
               <td style="${td}">${r.execs || '–'}</td>
               <td style="${td}" title="${r.manual.measured ? `médiane de ${r.manual.samples} durée(s) mesurée(s)` : 'temps estimé'}">${r.manual.minutes ? formatMin(r.manual.minutes) + (r.manual.measured ? '' : ' (estimé)') : '–'}</td>
@@ -202,7 +414,7 @@ function renderAutomation(view) {
             const sc = autoGridScore(c);
             const rc = caseRiskClass(c.id);
             return `<tr>
-              <td style="${td}">${escapeHtml(c.title || '(sans titre)')}</td>
+              <td style="${td}">${autoTitleCellHtml(c)}</td>
               <td style="${td}">${rc ? `<span class="badge ${riskClassMeta(rc).badge}">${riskClassMeta(rc).label}</span>` : '–'}</td>
               <td style="${td}"><span class="badge ${sc === AUTOMATION_GRID.length ? 'badge-success' : sc ? 'badge-warning' : 'badge-muted'}">${sc} / ${AUTOMATION_GRID.length}</span>${sc === AUTOMATION_GRID.length ? ' à automatiser' : sc ? ' critères manquants : ' + escapeHtml(AUTOMATION_GRID.filter(x => !(c.automationGrid || {})[x.id]).map(x => x.label.toLowerCase()).join(', ')) : ' grille à remplir'}</td>
               <td style="${td}text-align:right;"><button class="btn btn-sm" data-auto-open="${c.id}">Ouvrir</button></td>
@@ -218,7 +430,7 @@ function renderAutomation(view) {
     </div>
   `;
 
-  view.querySelectorAll('[data-auto-open]').forEach(b => b.onclick = () => openAutomationCaseModal(b.dataset.autoOpen));
+  view.querySelectorAll('[data-auto-open]').forEach(b => b.onclick = (e) => { e.preventDefault(); openAutomationCaseModal(b.dataset.autoOpen); });
   document.getElementById('auto-copy').onclick = async () => {
     const html = automationPageHtml(month);
     const text = html.replace(/<li>/g, '- ').replace(/<\/t[dh]>/g, ' | ').replace(/<\/(h1|h2|p|li|tr)>/g, '\n').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
@@ -240,15 +452,25 @@ function renderAutomation(view) {
   document.getElementById('auto-rules-save').onclick = () => saveSettings({ rules: document.getElementById('auto-rules').value.trim() }, 'Règles enregistrées');
 }
 
-/* Fiche d'automatisation d'un test case : statut, référence, grille, décision, maintenance. */
-function openAutomationCaseModal(caseId) {
+/* Fiche d'automatisation d'un test case, en deux onglets : le contexte pour démarrer (lecture)
+   et le suivi (statut, référence, grille, décision, maintenance). */
+function openAutomationCaseModal(caseId, tab) {
   const c = state.testCases.find(x => x.id === caseId);
   if (!c) return;
+  tab = tab === 'follow' ? 'follow' : 'context';
   const month = wrIso(new Date()).slice(0, 7);
   const log = (c.maintenanceLog || []).slice().sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const r = automationRow(c, month);
   const grid = c.automationGrid || {};
+  const ctx = autoCaseContext(c);
+  const canEditCase = !window.QAPerm || QAPerm.can('update', 'testcases');
   openModal(`Automatisation · ${c.title || ''}`, `
+    <div class="subtabs" style="margin-bottom:14px;">
+      <button type="button" class="subtab ${tab === 'context' ? 'active' : ''}" data-ac-tab="context">Contexte pour démarrer${ctx.gaps.length ? ` <span class="badge badge-warning" title="Points à compléter">${ctx.gaps.length}</span>` : ''}</button>
+      <button type="button" class="subtab ${tab === 'follow' ? 'active' : ''}" data-ac-tab="follow">Suivi de l’automatisation</button>
+    </div>
+    <div data-ac-pane="context" ${tab === 'context' ? '' : 'hidden'}>${autoContextHtml(c, ctx)}</div>
+    <div data-ac-pane="follow" ${tab === 'follow' ? '' : 'hidden'}>
     <div class="form-row">
       <div class="form-group"><label class="field-label">Statut</label>
         <select id="ac-status">${AUTOMATION_STATUSES.map(st => `<option value="${st.id}" ${c.automationStatus === st.id ? 'selected' : ''} title="${escapeHtml(st.desc)}">${escapeHtml(st.label)}</option>`).join('')}</select>
@@ -274,10 +496,26 @@ function openAutomationCaseModal(caseId) {
       </div>
       <div style="margin-top:8px;font-size:12.5px;">${log.length ? log.slice(0, 12).map(m => `<div style="padding:2px 0;">${escapeHtml(wrFmt(m.date))} · ${escapeHtml(formatMin(Number(m.minutes) || 0))}${m.note ? ' · ' + escapeHtml(m.note) : ''}${m.by ? ` <span style="color:var(--text-muted);">(${escapeHtml(m.by)})</span>` : ''}</div>`).join('') : '<span style="color:var(--text-muted);font-style:italic;">Aucun temps de maintenance enregistré.</span>'}</div>
     </div>
+    </div>
   `, `
+    <button class="btn" id="ac-copy" title="Le contexte et les étapes, à coller dans un ticket, pour un développeur ou une IA">Copier le brief</button>
+    ${canEditCase ? `<button class="btn" id="ac-edit-case">${ICON.edit}<span>Modifier le cas</span></button>` : ''}
+    <span style="flex:1;"></span>
     <button class="btn" data-close-modal>Annuler</button>
     <button class="btn btn-primary" id="ac-save">Enregistrer</button>
   `, (body) => {
+    document.getElementById('modal').classList.add('modal-wide');
+    body.querySelectorAll('[data-ac-tab]').forEach(b => b.onclick = () => {
+      body.querySelectorAll('[data-ac-tab]').forEach(x => x.classList.toggle('active', x === b));
+      body.querySelectorAll('[data-ac-pane]').forEach(p => { p.hidden = p.dataset.acPane !== b.dataset.acTab; });
+    });
+    body.querySelectorAll('[data-ac-shot]').forEach(img => img.onclick = () => openImageViewer(img.src));
+    document.getElementById('ac-copy').onclick = async () => {
+      const ok = await copyRichText(autoBriefHtml(c, ctx), autoBriefText(c, ctx));
+      toast(ok ? 'Brief copié : collez-le dans un ticket ou une conversation' : 'Copie impossible');
+    };
+    const editCase = document.getElementById('ac-edit-case');
+    if (editCase) editCase.onclick = () => openTestCaseModal(c.id);
     const sync = () => {
       const st = body.querySelector('#ac-status').value;
       body.querySelector('#ac-status-hint').textContent = autoStatusMeta(st).desc;
@@ -304,7 +542,7 @@ function openAutomationCaseModal(caseId) {
         note: body.querySelector('#ac-m-note').value.trim(), by: (QASession.username && QASession.username()) || '',
       }];
       save();
-      openAutomationCaseModal(caseId);
+      openAutomationCaseModal(caseId, 'follow');
     };
     document.getElementById('ac-save').onclick = () => {
       persist();

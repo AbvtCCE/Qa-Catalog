@@ -42,7 +42,7 @@ Le navigateur lit et écrit `data.json` directement par l'API GitHub, avec le je
 | `assets/js/app/maturity.js` | Onglet Maturité : profil (criticité, taille), questionnaire, scores, niveau indicatif d’après TMMi, plan d’amélioration par étapes, réévaluations |
 | `assets/js/app/guide.js` | Aide pour débutants des onglets Mesurer et Maturité : mode guidé, guides pas à pas, aide de chaque champ et indicateur, les 112 points en clair avec une question pour vérifier, aide au choix du profil, lexique |
 | `assets/js/app/measure.js` | Onglet Mesurer : méthode (D4), calculateur des économies et des coûts évités, cumul mensuel, avant et après des 9 indicateurs, rapport mensuel pour la direction ; résumé sur le tableau de bord |
-| `assets/js/app/automation.js` | Onglet Automatisation : objectifs, répartition, inventaire (exécutions, durée à la main, maintenance, signal d’alarme, décision), candidats et grille, règles de maintenance |
+| `assets/js/app/automation.js` | Onglet Automatisation : objectifs, répartition, inventaire (exécutions, durée à la main, maintenance, signal d’alarme, décision), candidats et grille, règles de maintenance ; contexte pour démarrer et brief à copier |
 | `assets/js/app/test-env-data.js` | Journal d’indisponibilité des test environments, fiche copiable, circuit des test data requests, catalogue des test data sets |
 | `assets/js/app/risks.js` | Onglet Risques : product risk analysis (likelihood × impact), priorité des test cases dérivée du risque, sélection des regression tests par le risque |
 | `assets/js/app/weekly-report.js` | Weekly test progress report d'un projet (calcul, aperçu, copie pour Confluence, .md) |
@@ -123,6 +123,22 @@ L’onglet Testeurs a cinq sous-onglets : Testeurs, Acteurs et liens, Compétenc
 - **Liens** entre personnes, testeurs ou acteurs (est responsable de, travaille avec, accompagne, est suppléant de, teste pour, influence, relation difficile), lus dans les deux sens et montrés sur une carte.
 
 Données : `testers[].kind, role, company, skills{axe: 0-4}, skillsAssessedAt` ; `projects[].expectedSkills, skillNotes, testerIds` ; `actors[]` ; `relations[{id, from, to, kind, note}]` où `from` et `to` valent `t:<id testeur>` ou `a:<id acteur>`. Supprimer une personne retire ses liens et sa place dans les équipes.
+
+## Automatisation : contexte pour démarrer
+
+Dans l’inventaire et les candidats, chaque test case affiche sous son titre son dossier, son nombre d’étapes, ses blocs, ses divisions et le nombre de points à compléter. Le titre et « Ouvrir » ouvrent une fenêtre à deux onglets :
+
+- **Contexte pour démarrer** (lecture) : dossier ; environnements avec leur adresse ; divisions, type, opération et niveau requis ; durée à la main ; risques ; tickets ; suites et plans qui le jouent ; cas liés. Viennent ensuite le parcours complet, où chaque bloc indique s’il sert aussi à d’autres cas (« à coder une fois, en fonction réutilisable »), les test data (tables et colonnes utilisées, lignes complètes), les anomalies connues (ouvertes d’abord, avec le contournement), les cinq dernières exécutions avec leurs remarques, et les captures.
+- **Suivi de l’automatisation** : statut, référence du script, grille, décision, temps de maintenance, comme avant.
+
+« À compléter avant de commencer » liste ce qui empêche d’écrire le script :
+- une étape sans résultat attendu ;
+- un environnement sans adresse (onglet Environnements) ;
+- un bloc supprimé ;
+- une variable sans table ou sans ligne complète ;
+- un cas automatisé sans référence de script.
+
+« Copier le brief » copie tout cela en texte et en HTML, pour un ticket, un développeur ou une IA. Les variables y sont écrites `{{Table.Colonne}}`. La page copiée de l’onglet a une colonne Dossier.
 
 ## Synchronisation
 

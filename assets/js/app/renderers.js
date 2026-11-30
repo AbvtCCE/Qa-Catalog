@@ -1724,6 +1724,46 @@ function testCaseRow(tc, opts) {
 
 /* Vue en lecture d'un cas de test : ce qu'il vérifie et comment, sans formulaire.
    ids = les cas affichés dans la liste, pour passer au précédent ou au suivant. */
+/* Étapes d'un cas telles qu'on les lit : les blocs sont dépliés et gardent leur nom, la
+   numérotation continue. Chaque élément est { blockHead }, { missingBlock } ou
+   { step, block, num } ; une étape directe vide est sautée, comme à l'exécution. */
+function caseStepList(tc) {
+  const out = [];
+  (tc.steps || []).forEach(s => {
+    if (!s) return;
+    if (s.type === 'block') {
+      const block = (state.stepBlocks || []).find(b => b.id === s.blockId);
+      if (!block) { out.push({ missingBlock: true }); return; }
+      out.push({ blockHead: block });
+      (block.steps || []).filter(bs => bs && bs.type !== 'block').forEach(bs => out.push({ step: bs, block }));
+      return;
+    }
+    if ((s.action || '').trim() || (s.expected || '').trim()) out.push({ step: s, block: null });
+  });
+  let n = 0;
+  out.forEach(x => { if (x.step) x.num = ++n; });
+  return out;
+}
+/* Tableau des étapes en lecture ('' si aucune). blockNote(block) ajoute une remarque en HTML
+   à l'en-tête d'un bloc (facultatif). */
+function caseStepsTableHtml(tc, blockNote) {
+  const dash = '<span style="color:var(--text-muted);">—</span>';
+  const rows = caseStepList(tc).map(x => {
+    if (x.missingBlock) return `<tr><td class="tcv-num"></td><td colspan="3" style="color:#8a3a2c;">Bloc supprimé</td></tr>`;
+    if (x.blockHead) {
+      const note = blockNote ? blockNote(x.blockHead) : '';
+      return `<tr class="tcv-block-head"><td></td><td colspan="3">${ICON.layers} Bloc « ${escapeHtml(x.blockHead.name)} »${note ? ` <span class="tcv-block-note">${note}</span>` : ''}</td></tr>`;
+    }
+    const s = x.step;
+    return `<tr class="${x.block ? 'tcv-in-block' : ''}">
+      <td class="tcv-num">${x.num}</td>
+      <td>${renderStepText(s.action) || dash}</td>
+      <td>${renderStepText(s.expected) || dash}</td>
+      <td class="tcv-shot">${s.requiresScreenshot ? `<span title="Capture d’écran demandée au testeur">${ICON.image}</span>` : ''}</td></tr>`;
+  }).join('');
+  return rows ? `<table class="tcv-steps"><thead><tr><th>#</th><th>Action</th><th>Résultat attendu</th><th></th></tr></thead><tbody>${rows}</tbody></table>` : '';
+}
+
 function openTestCaseView(id, ids) {
   const tc = state.testCases.find(c => c.id === id);
   if (!tc) return;
@@ -1747,23 +1787,7 @@ function openTestCaseView(id, ids) {
   const plans = state.testPlans.filter(p => collectPlanCases(migratePlan(p), true).some(c => c.id === tc.id));
   const linked = (tc.linkedCaseIds || []).map(lid => state.testCases.find(c => c.id === lid)).filter(Boolean);
   const field = (name, html) => (html ? `<div class="tcv-field"><div class="tcv-label">${name}</div><div class="tcv-value">${html}</div></div>` : '');
-
-  // Étapes : les blocs gardent leur nom, la numérotation continue
-  let n = 0;
-  const stepRow = (s, inBlock) => `<tr class="${inBlock ? 'tcv-in-block' : ''}">
-    <td class="tcv-num">${++n}</td>
-    <td>${renderStepText(s.action) || '<span style="color:var(--text-muted);">—</span>'}</td>
-    <td>${renderStepText(s.expected) || '<span style="color:var(--text-muted);">—</span>'}</td>
-    <td class="tcv-shot">${s.requiresScreenshot ? `<span title="Capture d’écran demandée au testeur">${ICON.image}</span>` : ''}</td></tr>`;
-  const stepsHtml = (tc.steps || []).map(s => {
-    if (s && s.type === 'block') {
-      const block = (state.stepBlocks || []).find(b => b.id === s.blockId);
-      if (!block) return `<tr><td class="tcv-num"></td><td colspan="3" style="color:#8a3a2c;">Bloc supprimé</td></tr>`;
-      return `<tr class="tcv-block-head"><td></td><td colspan="3">${ICON.layers} Bloc « ${escapeHtml(block.name)} »</td></tr>`
-        + (block.steps || []).filter(bs => bs.type !== 'block').map(bs => stepRow(bs, true)).join('');
-    }
-    return s && ((s.action || '').trim() || (s.expected || '').trim()) ? stepRow(s, false) : '';
-  }).join('');
+  const stepsHtml = caseStepsTableHtml(tc);
 
   const body = `
     <div class="tcv-head">
@@ -1790,9 +1814,7 @@ function openTestCaseView(id, ids) {
       ${field('Cas liés', linked.map(c => `<a href="#" data-tcv-open="${c.id}">${escapeHtml(c.title)}</a>`).join(' · '))}
     </div>
     <div class="tcv-section">Étapes</div>
-    ${stepsHtml
-      ? `<table class="tcv-steps"><thead><tr><th>#</th><th>Action</th><th>Résultat attendu</th><th></th></tr></thead><tbody>${stepsHtml}</tbody></table>`
-      : '<p style="color:#8a3a2c;font-size:13px;margin:0;">Aucune étape : ce cas n’est pas encore exécutable.</p>'}
+    ${stepsHtml || '<p style="color:#8a3a2c;font-size:13px;margin:0;">Aucune étape : ce cas n’est pas encore exécutable.</p>'}
     ${(tc.screenshots || []).length ? `<div class="tcv-section">Captures d’écran</div>
       <div class="tcv-shots">${tc.screenshots.map((s, i) => `<img src="${s.data}" alt="${escapeHtml(s.name || '')}" data-tcv-shot="${i}" title="${escapeHtml(s.name || '')}">`).join('')}</div>` : ''}`;
   const canEdit = !window.QAPerm || QAPerm.can('update', 'testcases');

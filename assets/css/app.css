@@ -535,6 +535,19 @@
   .tcv-in-block td:nth-child(2) { border-left: 3px solid var(--primary-soft); }
   .tcv-shots { display: flex; gap: 8px; flex-wrap: wrap; }
   .tcv-shots img { width: 140px; height: 90px; object-fit: cover; border: 1px solid var(--border); border-radius: var(--radius-sm); cursor: zoom-in; }
+  .tcv-block-note { font-weight: 400; color: var(--text-muted); }
+
+  /* Automatisation : contexte pour démarrer (automation.js) */
+  .auto-title { color: var(--text); text-decoration: none; font-weight: 500; }
+  .auto-title:hover { color: var(--primary); text-decoration: underline; }
+  .auto-ctx-line { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; line-height: 1.4; }
+  .auto-miss { color: #8a3a2c; }
+  .auto-muted { font-size: 12.5px; color: var(--text-muted); margin: 0; }
+  .auto-gaps { background: var(--warning-soft); border-radius: var(--radius-sm); padding: 8px 12px; font-size: 12.5px; line-height: 1.5; }
+  .auto-gaps ul { margin: 4px 0 0; padding-left: 18px; }
+  .auto-gaps-ok { background: var(--success-soft); }
+  .auto-list { margin: 0; padding-left: 18px; font-size: 12.5px; line-height: 1.55; }
+  .auto-closed { color: var(--text-muted); }
 
   /* Bandeau « nouvelle version publiée » (main.js) */
   .update-banner {
