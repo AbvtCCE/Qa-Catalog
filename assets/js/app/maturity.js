@@ -78,7 +78,7 @@ const MATURITY_PHASES = [
 ];
 /* Où le catalogue aide à mettre le point en place (onglet). */
 const MATURITY_TOOL_LINKS = {
-  'AU-06': 'testers', 'AU-07': 'testplans', 'AU-08': 'projects', 'AU-09': 'measure', 'AU-10': 'testplans', 'AU-11': 'testcases',
+  'AU-03': 'testers', 'AU-04': 'testers', 'AU-06': 'testers', 'AU-07': 'testplans', 'AU-08': 'projects', 'AU-09': 'measure', 'AU-10': 'testplans', 'AU-11': 'testcases',
   'AU-12': 'testcases', 'AU-16': 'anomalies', 'AU-17': 'anomalies', 'AU-18': 'anomalies', 'AU-19': 'anomalies', 'AU-20': 'environments',
   'AU-21': 'data', 'AU-22': 'testplans', 'AU-23': 'measure', 'AU-24': 'measure', 'AU-25': 'measure', 'AU-26': 'measure', 'AU-28': 'automation',
   'AU-29': 'maturity', 'AU-30': 'maturity', 'ST-02': 'risks', 'ST-03': 'risks', 'ST-04': 'risks', 'ST-05': 'projects', 'ST-11': 'testplans',

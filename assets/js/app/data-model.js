@@ -204,6 +204,8 @@ let state = {
   productRisks: [],      // product risk analysis (voir risks.js)
   testDataRequests: [],  // circuit des test data requests (voir test-env-data.js)
   testDataSets: [],      // catalogue des test data sets par processus
+  actors: [],            // acteurs (parties prenantes) et suivi des échanges (voir people.js)
+  relations: [],         // liens entre personnes : testeurs et acteurs (voir people.js)
   measure: { method: {}, baseline: {}, months: [] }, // Mesurer et chiffrer (voir measure.js)
   maturity: { profile: {}, assessments: [] },        // évaluations de maturité (voir maturity.js)
   settings: { jiraBaseUrl: '' },

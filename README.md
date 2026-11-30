@@ -36,6 +36,7 @@ Le navigateur lit et écrit `data.json` directement par l'API GitHub, avec le je
 | `assets/js/app/reports-export.js` | Exports, checklist testeur, spec imprimable |
 | `assets/js/app/testcase-exchange.js` | Échange de cas de test en JSON : export de 1 à n cas avec les blocs d’étapes, demandes pour une IA (modifier des cas ou en écrire), import qui crée ou remplace les cas et crée, modifie ou supprime les blocs |
 | `assets/js/app/ai-exchange.js` | Assistance IA des onglets Suites, Plans et Risques : demande avec tous les cas de test du catalogue, import de la réponse qui crée ou remplace les éléments, avec aperçu |
+| `assets/js/app/people.js` | Onglet Testeurs : sous-onglets, type de testeur, compétences ISTQB en radar, compétences attendues par projet, acteurs (influence, intérêt, attitude, échanges), liens entre personnes et carte des liens |
 | `assets/js/app/free-report.js` | Générateur de rapports |
 | `assets/js/app/maturity-data.js` | Les 112 points de la check-list QA d’après l’ISTQB (généré à partir de la page de la check-list, ne pas modifier à la main) |
 | `assets/js/app/maturity.js` | Onglet Maturité : profil (criticité, taille), questionnaire, scores, niveau indicatif d’après TMMi, plan d’amélioration par étapes, réévaluations |
@@ -110,6 +111,18 @@ Les onglets Suites de tests, Plans de tests et Risques ont un bouton « Assistan
 Format : `{format: "qa-catalog-ai", version: 1, kind, testSuites | testPlans | productRisks, catalogTestCases, catalogTestSuites}`. Un élément dont l’id existe est remplacé sur place (un champ absent garde sa valeur ; les livraisons, critères, rapports et lignes de données d’un plan restent) ; sans id connu, il est créé (un risque reçoit le code suivant) ; un élément absent du fichier n’est pas touché ; la suppression se fait dans l’onglet. Les cas sont désignés par leur id, ou par leur titre exact s’il est unique. Les droits de chaque rôle s’appliquent.
 
 Dans Cas de tests, un clic sur une ligne ouvre le cas en lecture (étapes avec leurs blocs, risques, suites, plans, captures), avec Précédent et Suivant dans l’ordre de la liste ; « Modifier » ouvre le formulaire.
+
+## Testeurs, compétences et acteurs
+
+L’onglet Testeurs a cinq sous-onglets : Testeurs, Acteurs et liens, Compétences par projet, Divisions métier, Niveaux (le dernier choisi est retenu par le navigateur, clé `qa-testers-tab`).
+
+- **Type de testeur** : interne, interne métier (utilisateur clé), externe (consultant, régie), fournisseur ; avec sa fonction et, pour un externe, sa société. Un clic sur une carte ouvre la fiche du testeur.
+- **Compétences ISTQB** (testeurs internes) : huit axes notés de 0 (aucune) à 4 (référent), en radar : fondamentaux (CTFL ch. 1), cycle de vie (ch. 2), revues (ch. 3), conception (ch. 4, CTAL-TA), gestion (ch. 5, CTAL-TM), automatisation (ch. 6, CT-TAE), métier et communication (CTFL 1.5). La fiche montre les forces (3 ou plus) et les points à développer (1 ou moins). C’est le tableau des compétences du point AU-06 de la check-list.
+- **Compétences par projet** : le niveau attendu d’un testeur sur chaque axe, avec la raison, et l’équipe du projet ; le radar compare l’attendu au meilleur niveau de l’équipe ou à un testeur, et le tableau des écarts dit ce qu’il reste à couvrir.
+- **Acteurs** (point AU-04) : les personnes qui comptent pour la qualité sans tester (sponsor, chef de projet, métier, fournisseur…), avec leur influence et leur intérêt (grille et conduite à tenir : associer de près, satisfaire, informer, surveiller), leur attitude, ce qu’elles attendent, la prochaine action et le journal des échanges. « À relancer » liste les actions dépassées et les acteurs sans échange depuis 30 jours (influents) ou 60 jours.
+- **Liens** entre personnes, testeurs ou acteurs (est responsable de, travaille avec, accompagne, est suppléant de, teste pour, influence, relation difficile), lus dans les deux sens et montrés sur une carte.
+
+Données : `testers[].kind, role, company, skills{axe: 0-4}, skillsAssessedAt` ; `projects[].expectedSkills, skillNotes, testerIds` ; `actors[]` ; `relations[{id, from, to, kind, note}]` où `from` et `to` valent `t:<id testeur>` ou `a:<id acteur>`. Supprimer une personne retire ses liens et sa place dans les équipes.
 
 ## Synchronisation
 

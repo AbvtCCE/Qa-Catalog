@@ -3835,6 +3835,8 @@ function renderTesters(view) {
   const levels = sortedLevels();
   const testers = state.testers || [];
   const divisions = state.businessDivisions || [];
+  // Sous-onglets (people.js) : testeurs, acteurs et liens, compétences par projet, divisions, niveaux
+  const sub = testersSubTab();
 
   // Counters per level
   const testerCountByLevel = {};
@@ -3880,15 +3882,17 @@ function renderTesters(view) {
     <div class="page-header">
       <div>
         <h1>Testeurs</h1>
-        <div class="subtitle">Définissez les niveaux d'expertise et l'équipe de testeurs disponible. Chaque cas de test peut exiger un niveau minimum, ce qui sert à estimer les ressources nécessaires pour chaque campagne.</div>
+        <div class="subtitle">L'équipe de test et ses compétences, les acteurs qui comptent pour la qualité et leurs liens, les divisions métier et les niveaux d'expertise.</div>
       </div>
       <div class="actions">
-        <button class="btn" id="add-level" data-perm="testers:create">${ICON.plus}<span>Nouveau niveau</span></button>
-        <button class="btn" id="add-division" data-perm="testers:create">${ICON.plus}<span>Nouvelle division</span></button>
-        <button class="btn btn-primary" id="add-tester" data-perm="testers:create">${ICON.plus}<span>Nouveau testeur</span></button>
+        ${sub === 'levels' ? `<button class="btn btn-primary" id="add-level" data-perm="testers:create">${ICON.plus}<span>Nouveau niveau</span></button>` : ''}
+        ${sub === 'divisions' ? `<button class="btn btn-primary" id="add-division" data-perm="testers:create">${ICON.plus}<span>Nouvelle division</span></button>` : ''}
+        ${sub === 'testers' ? `<button class="btn btn-primary" id="add-tester" data-perm="testers:create">${ICON.plus}<span>Nouveau testeur</span></button>` : ''}
       </div>
     </div>
+    <div class="subtabs">${TESTERS_TABS.map(t => `<button class="subtab ${sub === t.id ? 'active' : ''}" data-testers-tab="${t.id}">${escapeHtml(t.label)}</button>`).join('')}</div>
 
+    ${sub === 'divisions' ? `
     <div style="display:flex;align-items:center;gap:8px;margin:8px 0 12px;">
       <h2 style="margin:0;font-size:16px;letter-spacing:-0.01em;">Divisions métier</h2>
       <span style="font-size:12px;color:var(--text-muted);">${divisions.length} définie${divisions.length > 1 ? 's' : ''}</span>
@@ -3965,6 +3969,8 @@ function renderTesters(view) {
       </div>
     `}
 
+    ` : ''}
+    ${sub === 'levels' ? `
     <div style="display:flex;align-items:center;gap:8px;margin:8px 0 12px;">
       <h2 style="margin:0;font-size:16px;letter-spacing:-0.01em;">Niveaux d'expertise</h2>
       <span style="font-size:12px;color:var(--text-muted);">${levels.length} défini${levels.length > 1 ? 's' : ''}</span>
@@ -4041,6 +4047,8 @@ function renderTesters(view) {
       })()}
     `}
 
+    ` : ''}
+    ${sub === 'testers' ? `
     <div style="display:flex;align-items:center;gap:8px;margin:8px 0 12px;">
       <h2 style="margin:0;font-size:16px;letter-spacing:-0.01em;">Testeurs</h2>
       <span style="font-size:12px;color:var(--text-muted);">${testers.length} défini${testers.length > 1 ? 's' : ''}</span>
@@ -4055,7 +4063,7 @@ function renderTesters(view) {
           </div>
           <div class="card-grid">
             ${g.items.map(t => `
-              <div class="card">
+              <div class="card ppl-card" data-tester-card="${t.id}" title="Ouvrir la fiche">
                 <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
                   <h3 style="font-size:15px;flex:1;line-height:1.35;margin:0;">${escapeHtml(t.name || '(sans nom)')}</h3>
                   <div style="display:flex;gap:2px;flex-shrink:0;">
@@ -4063,6 +4071,14 @@ function renderTesters(view) {
                     <button class="btn-icon btn-ghost" data-tester-delete="${t.id}" title="Supprimer">${ICON.trash}</button>
                   </div>
                 </div>
+                <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;">
+                  <span class="badge ${testerKind(t) ? (isInternalTester(t) ? 'badge-primary' : 'badge-accent') : 'badge-warning'}" style="font-size:11px;">${escapeHtml(testerKind(t) ? testerKind(t).label : 'Type à préciser')}</span>
+                  ${t.role ? `<span class="badge" style="font-size:11px;">${escapeHtml(t.role)}</span>` : ''}
+                  ${t.company ? `<span class="badge" style="font-size:11px;">${escapeHtml(t.company)}</span>` : ''}
+                  ${relationsOf('t:' + t.id).length ? `<span class="badge badge-muted" style="font-size:11px;">${relationsOf('t:' + t.id).length} lien${relationsOf('t:' + t.id).length > 1 ? 's' : ''}</span>` : ''}
+                </div>
+                ${isInternalTester(t) && hasSkills(t) ? `<div class="ppl-mini">${skillsRadarSvg([{ values: t.skills, color: RADAR_COLORS.tester }], { size: 92, labels: false })}
+                  <div style="font-size:12px;color:var(--text-soft);">${(() => { const s = ISTQB_SKILLS.filter(x => skillVal(t, x.id) >= 3).map(x => x.short); return s.length ? 'Forces : ' + escapeHtml(s.join(', ')) : 'Compétences évaluées'; })()}</div></div>` : ''}
                 ${(() => {
                   const divs = (t.divisionIds || []).map(did => (state.businessDivisions || []).find(d => d.id === did)).filter(Boolean);
                   if (divs.length === 0) return '';
@@ -4083,7 +4099,13 @@ function renderTesters(view) {
         </div>
       `).join('')}
     `}
+    ` : ''}
+    ${sub === 'actors' || sub === 'skills' ? '<div id="people-sub"></div>' : ''}
   `;
+
+  view.querySelectorAll('[data-testers-tab]').forEach(b => b.onclick = () => { setTestersSubTab(b.dataset.testersTab); renderTesters(view); });
+  const peopleSub = view.querySelector('#people-sub');
+  if (peopleSub) { if (sub === 'actors') renderActors(peopleSub); else renderProjectSkills(peopleSub); }
 
   // Wire level handlers
   const addLevelHandler = () => {
@@ -4095,7 +4117,7 @@ function renderTesters(view) {
   };
   if (document.getElementById('add-level')) document.getElementById('add-level').onclick = addLevelHandler;
   if (document.getElementById('add-level-empty')) document.getElementById('add-level-empty').onclick = addLevelHandler;
-  document.getElementById('add-tester').onclick = () => openTesterModal();
+  if (document.getElementById('add-tester')) document.getElementById('add-tester').onclick = () => openTesterModal();
   view.querySelectorAll('[data-level-edit]').forEach(b => b.onclick = () => openLevelModal(b.dataset.levelEdit));
   view.querySelectorAll('[data-level-delete]').forEach(b => b.onclick = () => {
     const lid = b.dataset.levelDelete;
@@ -4164,9 +4186,14 @@ function renderTesters(view) {
 
   // Wire tester handlers
   view.querySelectorAll('[data-tester-edit]').forEach(b => b.onclick = () => openTesterModal(b.dataset.testerEdit));
+  view.querySelectorAll('[data-tester-card]').forEach(card => card.onclick = (e) => {
+    if (e.target.closest('button, a, input')) return;
+    openTesterSheet(card.dataset.testerCard);
+  });
   view.querySelectorAll('[data-tester-delete]').forEach(b => b.onclick = () => {
-    confirmDialog('Supprimer ce testeur ?', () => {
+    confirmDialog('Supprimer ce testeur ? Ses liens avec d’autres personnes et sa place dans les équipes de projet seront retirés.', () => {
       state.testers = state.testers.filter(t => t.id !== b.dataset.testerDelete);
+      peopleCleanup('t:' + b.dataset.testerDelete);
       save();
       renderTesters(view);
       toast('Testeur supprimé');
@@ -4326,6 +4353,7 @@ function openTesterModal(id) {
       <label class="field-label">Nom <span class="required">*</span></label>
       <input type="text" id="tst-name" value="${escapeHtml(tester.name)}" placeholder="Ex. Jean Dupont">
     </div>
+    ${testerExtraFieldsHtml(tester)}
     <div class="form-group">
       <label class="field-label">Divisions métier <span class="hint">${allDivs.length === 0 ? 'pas de division définie' : 'multi-sélection · spécialités (divisions et sous-divisions)'}</span></label>
       ${allDivs.length === 0
@@ -4366,7 +4394,9 @@ function openTesterModal(id) {
     <button class="btn" data-close-modal>Annuler</button>
     <button class="btn btn-primary" id="tst-save">${isNew ? 'Créer' : 'Enregistrer'}</button>
   `, (body) => {
+    document.getElementById('modal').classList.add('modal-wide');
     body.querySelector('#tst-name').focus();
+    const readExtra = wireTesterExtraFields(body, tester); // type, fonction, société, compétences (people.js)
 
     // Compute the level options available for a given set of selected division ids.
     // Eligible = levels whose divisionId is in the selected set or is the PARENT of a selected sub-division.
@@ -4426,6 +4456,7 @@ function openTesterModal(id) {
       tester.levelId = body.querySelector('#tst-level').value || null;
       tester.divisionIds = Array.from(body.querySelectorAll('#tst-divisions input:checked')).map(i => i.value);
       tester.notes = body.querySelector('#tst-notes').value.trim();
+      readExtra();
       if (isNew) {
         state.testers.push(tester);
       } else {

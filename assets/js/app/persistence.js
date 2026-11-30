@@ -458,6 +458,9 @@ async function load() {
     // Test environments et test data (S6)
     if (!Array.isArray(state.testDataRequests)) state.testDataRequests = [];
     if (!Array.isArray(state.testDataSets)) state.testDataSets = [];
+    // Acteurs et liens entre personnes (people.js)
+    if (!Array.isArray(state.actors)) state.actors = [];
+    if (!Array.isArray(state.relations)) state.relations = [];
     // Mesurer et chiffrer (S8)
     if (!state.measure || typeof state.measure !== 'object') state.measure = { method: {}, baseline: {}, months: [] };
     // Maturité de la QA
