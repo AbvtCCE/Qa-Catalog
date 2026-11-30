@@ -866,6 +866,7 @@ function openCsvImportModal(view) {
   let mapping = [];        // rôle choisi par colonne : '' | 'title' | 'jira' | 'steps' | 'expected'
   let importPlan = [];     // { jiraKey, title, steps, skip, reason?, warning?, blocking?, full? }
   let jsonMode = false;    // texte JSON (export du catalogue, réponse d'une IA) : pas de mapping, aperçu direct
+  let importBlocks = [];   // JSON : blocs d'étapes à créer, modifier ou supprimer (testcase-exchange.js)
 
   const ROLE_LABELS = { title: 'Titre', jira: ticketKeyLabel(), steps: 'Étapes', expected: 'Résultat attendu' };
 
@@ -932,7 +933,7 @@ function openCsvImportModal(view) {
     return `
       <div style="font-size:13px;color:var(--text-soft);margin-bottom:12px;line-height:1.5;">
         Collez le contenu CSV ci-dessous (séparateur <code>;</code>, ou auto-détecté si <code>,</code> ou tab). À l'étape suivante, vous associerez <strong>chaque colonne à un champ</strong> (Titre, ${escapeHtml(ticketKeyLabel())}, Étapes, Résultat attendu). Dans une colonne « Étapes », <strong>chaque retour à la ligne de la cellule devient une étape</strong>.
-        <br>Vous pouvez aussi coller un <strong>JSON</strong> : un fichier exporté par « Exporter », ou la réponse d’une IA à la demande préparée par « Exporter ». Le catalogue le reconnaît et passe directement à l’aperçu.
+        <br>Vous pouvez aussi coller un <strong>JSON</strong> : un fichier exporté par « Exporter », ou la réponse d’une IA à la demande préparée par « Exporter ». Le catalogue le reconnaît et passe directement à l’aperçu : un cas qui garde son identifiant <strong>remplace</strong> le cas existant, les autres sont créés, et les blocs d’étapes du fichier sont créés, modifiés ou supprimés.
       </div>
 
       <div class="form-row">
@@ -949,7 +950,7 @@ function openCsvImportModal(view) {
 
       <div style="height:1px;background:var(--border);margin:18px 0 14px;"></div>
       <div style="font-size:13px;color:var(--text);margin-bottom:10px;font-weight:500;">Valeurs par défaut appliquées à tous les cas importés</div>
-      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Ces champs seront identiques pour chaque cas créé. Vous pourrez les éditer individuellement après l'import, ou utiliser l'édition de masse. Pour un JSON, ils ne s’appliquent qu’aux champs absents du fichier.</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-bottom:12px;">Ces champs seront identiques pour chaque cas créé. Vous pourrez les éditer individuellement après l'import, ou utiliser l'édition de masse. Pour un JSON, ils ne s’appliquent qu’aux nouveaux cas, pour les champs absents du fichier ; un cas remplacé garde ses valeurs.</div>
 
       <div class="form-group">
         <label class="field-label">Environnements <span class="required">*</span></label>
@@ -1103,11 +1104,13 @@ function openCsvImportModal(view) {
     const showJira = jsonMode ? importPlan.some(p => p.jiraKey) : mapping.includes('jira');
     return `
       <div style="font-size:13px;color:var(--text-soft);margin-bottom:14px;padding:10px 12px;background:var(--surface-soft);border-radius:var(--radius-sm);">
-        Détecté : <strong style="color:var(--text);">${total}</strong> ${jsonMode ? 'cas' : 'ligne' + (total > 1 ? 's' : '')} · <strong style="color:var(--success);">${willImport}</strong> à importer${skipped > 0 ? ` · <strong style="color:#8a4a1f;">${skipped}</strong> ignoré${jsonMode ? '' : 'e'}${skipped > 1 ? 's' : ''}` : ''}.
-        ${jsonMode ? 'Format : JSON. Les environnements, types, divisions et niveaux sont reconnus par leur nom ; un nom inconnu est signalé.' : `Séparateur : <code>${detectedSep === '\t' ? 'tabulation' : detectedSep}</code>.`}
+        Détecté : <strong style="color:var(--text);">${total}</strong> ${jsonMode ? 'cas' : 'ligne' + (total > 1 ? 's' : '')} · <strong style="color:var(--success);">${willImport}</strong> ${jsonMode ? 'retenus' : 'à importer'}${skipped > 0 ? ` · <strong style="color:#8a4a1f;">${skipped}</strong> ignoré${jsonMode ? '' : 'e'}${skipped > 1 ? 's' : ''}` : ''}.
+        ${jsonMode ? 'Format : JSON. Un cas qui garde son identifiant remplace le cas existant (ses captures, son historique et sa place sont gardés). Les environnements, types, divisions, niveaux et blocs sont reconnus par leur nom ; un nom inconnu est signalé.' : `Séparateur : <code>${detectedSep === '\t' ? 'tabulation' : detectedSep}</code>.`}
       </div>
+      ${jsonMode ? tcxBlocksPreviewHtml(importBlocks) : ''}
+      ${jsonMode && importPlan.length ? '<div style="font-size:13px;font-weight:600;margin:0 0 6px;">Cas de test</div>' : ''}
 
-      <div style="max-height:340px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);">
+      <div style="max-height:340px;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);${importPlan.length ? '' : 'display:none;'}">
         <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
           <thead style="position:sticky;top:0;background:var(--surface-soft);">
             <tr>
@@ -1116,7 +1119,7 @@ function openCsvImportModal(view) {
               ${showJira ? '<th style="text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);width:120px;">' + escapeHtml(ticketKeyLabel()) + '</th>' : ''}
               <th style="text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);">Titre</th>
               <th style="text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);width:90px;">Étapes</th>
-              <th style="text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);width:140px;">Statut</th>
+              <th style="text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);width:${jsonMode ? 260 : 140}px;">Statut</th>
             </tr>
           </thead>
           <tbody>
@@ -1128,12 +1131,8 @@ function openCsvImportModal(view) {
                 <td style="padding:6px 10px;border-bottom:1px solid var(--border);color:var(--text-muted);">${i + 1}</td>
                 ${showJira ? `<td style="padding:6px 10px;border-bottom:1px solid var(--border);font-family:var(--font-mono);font-size:12px;">${escapeHtml(p.jiraKey || '—')}</td>` : ''}
                 <td style="padding:6px 10px;border-bottom:1px solid var(--border);">${escapeHtml(p.title || '(vide)')}</td>
-                <td style="padding:6px 10px;border-bottom:1px solid var(--border);color:var(--text-muted);">${stepCount > 0 ? stepCount : '—'}</td>
-                <td style="padding:6px 10px;border-bottom:1px solid var(--border);font-size:11.5px;">
-                  ${p.skip
-                    ? `<span style="color:#8a4a1f;">${escapeHtml(p.reason || 'ignoré')}</span>`
-                    : (p.warning ? `<span style="color:#8a4a1f;">⚠ ${escapeHtml(p.warning)}</span>` : '<span style="color:var(--success);">✓ à importer</span>')}
-                </td>
+                <td style="padding:6px 10px;border-bottom:1px solid var(--border);color:var(--text-muted);">${jsonMode ? tcxPreviewSteps(p.steps, importBlocks) : (stepCount > 0 ? stepCount : '—')}</td>
+                <td style="padding:6px 10px;border-bottom:1px solid var(--border);font-size:11.5px;">${previewStatus(p)}</td>
               </tr>
             `;}).join('')}
           </tbody>
@@ -1144,10 +1143,20 @@ function openCsvImportModal(view) {
 
   function modalFooterPreview() {
     const willImport = importPlan.filter(p => !p.skip).length;
+    const sum = jsonMode ? tcxPlanSummary(importPlan, importBlocks) : null;
     return `
       <button class="btn" id="csv-back">← Retour</button>
-      <button class="btn btn-primary" id="csv-commit" ${willImport === 0 ? 'disabled' : ''}>Importer ${willImport} cas</button>
+      ${jsonMode
+        ? `<button class="btn btn-primary" id="csv-commit" ${sum.count === 0 ? 'disabled' : ''}>${sum.count ? 'Appliquer : ' + escapeHtml(sum.text) : 'Rien à appliquer'}</button>`
+        : `<button class="btn btn-primary" id="csv-commit" ${willImport === 0 ? 'disabled' : ''}>Importer ${willImport} cas</button>`}
     `;
+  }
+  // Statut d'une ligne de l'aperçu (JSON : nouveau ou remplacé, avertissements)
+  function previewStatus(p) {
+    if (jsonMode) return tcxCaseStatusHtml(p);
+    return p.skip
+      ? `<span style="color:#8a4a1f;">${escapeHtml(p.reason || 'ignoré')}</span>`
+      : (p.warning ? `<span style="color:#8a4a1f;">⚠ ${escapeHtml(p.warning)}</span>` : '<span style="color:var(--success);">✓ à importer</span>');
   }
 
   // Hold the user's chosen defaults across phase transitions
@@ -1197,9 +1206,8 @@ function openCsvImportModal(view) {
 
       rawText = text;
       if (isJson) {
-        try { importPlan = testCasesImportPlan(text, defaults); }
-        catch (e) { toast(e.message); return; }
-        if (importPlan.length === 0) { toast('Aucun cas dans le JSON'); return; }
+        try { const plan = exchangeImportPlan(text, defaults); importPlan = plan.cases; importBlocks = plan.blocks; }
+        catch (e) { toast(e.message, 6000); return; }
         jsonMode = true;
         phase = 3;
         document.getElementById('modal-body').innerHTML = modalHtmlPreview();
@@ -1332,10 +1340,21 @@ function openCsvImportModal(view) {
         if (tr) {
           tr.style.opacity = p.skip ? '0.55' : '';
           const statusCell = tr.lastElementChild;
-          if (statusCell) statusCell.innerHTML = p.skip
-            ? `<span style="color:#8a4a1f;">${escapeHtml(p.reason || 'ignoré')}</span>`
-            : (p.warning ? `<span style="color:#8a4a1f;">⚠ ${escapeHtml(p.warning)}</span>` : '<span style="color:var(--success);">✓ à importer</span>');
+          if (statusCell) statusCell.innerHTML = previewStatus(p);
         }
+        document.getElementById('modal-footer').innerHTML = modalFooterPreview();
+        wirePreviewFooter();
+      };
+    });
+    body.querySelectorAll('[data-blk-include]').forEach(cb => {
+      cb.onchange = () => {
+        const b = importBlocks[+cb.dataset.blkInclude];
+        b.skip = !cb.checked;
+        if (b.skip && !b.reason) b.reason = 'décoché';
+        const tr = cb.closest('tr');
+        if (tr) tr.style.opacity = b.skip ? '0.55' : '';
+        const cell = body.querySelector(`[data-blk-status="${cb.dataset.blkInclude}"]`);
+        if (cell) cell.innerHTML = tcxBlockStatusHtml(b);
         document.getElementById('modal-footer').innerHTML = modalFooterPreview();
         wirePreviewFooter();
       };
@@ -1363,21 +1382,20 @@ function openCsvImportModal(view) {
     };
     const commit = document.getElementById('csv-commit');
     if (commit) commit.onclick = () => {
+      if (jsonMode) {
+        // JSON : blocs puis cas (créés ou remplacés), suppressions de blocs en dernier
+        const res = applyExchangePlan(importPlan, importBlocks);
+        save();
+        closeModal();
+        renderTestCases(view);
+        toast(tcxResultText(res), 5000);
+        return;
+      }
       const toImport = importPlan.filter(p => !p.skip && (p.title || '').trim());
       if (toImport.length === 0) { toast('Rien à importer'); return; }
       const maxOrder = state.testCases.reduce((m, c) => Math.max(m, c.sortOrder || 0), 0);
       let added = 0;
       toImport.forEach((p, i) => {
-        if (p.full) {
-          // JSON : les champs viennent du fichier, complétés par les valeurs par défaut
-          const tc = Object.assign({
-            id: uid(), screenshots: [], maintenanceLog: [], linkedCaseIds: [], sortOrder: maxOrder + i + 1,
-          }, JSON.parse(JSON.stringify(p.full)));
-          setAutomationStatus(tc, p.full.automationStatus);
-          state.testCases.push(tc);
-          added++;
-          return;
-        }
         const steps = (p.steps && p.steps.length)
           ? p.steps.map(s => ({ type: 'step', action: s.action || '', expected: s.expected || '', requiresScreenshot: false }))
           : [{ type: 'step', action: '', expected: '', requiresScreenshot: false }];

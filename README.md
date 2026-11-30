@@ -34,7 +34,7 @@ Le navigateur lit et écrit `data.json` directement par l'API GitHub, avec le je
 | `assets/js/app/persistence.js` | Chargement, sauvegarde locale, synchronisation et fusion avec GitHub, migrations de données |
 | `assets/js/app/renderers.js` | Tous les écrans |
 | `assets/js/app/reports-export.js` | Exports, checklist testeur, spec imprimable |
-| `assets/js/app/testcase-exchange.js` | Échange de cas de test en JSON : export de 1 à n cas, demande et modèle pour faire écrire des cas par une IA, lecture du JSON à l’import |
+| `assets/js/app/testcase-exchange.js` | Échange de cas de test en JSON : export de 1 à n cas avec les blocs d’étapes, demandes pour une IA (modifier des cas ou en écrire), import qui crée ou remplace les cas et crée, modifie ou supprime les blocs |
 | `assets/js/app/free-report.js` | Générateur de rapports |
 | `assets/js/app/maturity-data.js` | Les 112 points de la check-list QA d’après l’ISTQB (généré à partir de la page de la check-list, ne pas modifier à la main) |
 | `assets/js/app/maturity.js` | Onglet Maturité : profil (criticité, taille), questionnaire, scores, niveau indicatif d’après TMMi, plan d’amélioration par étapes, réévaluations |
@@ -89,9 +89,18 @@ Au-delà de 60 cas, les dossiers de Cas de tests s’ouvrent repliés, avec leur
 
 ## Échanger des cas de test (JSON, IA)
 
-Dans Cas de tests, « Exporter » produit un JSON lisible des cas sélectionnés, affichés ou de tous les cas. Les environnements, divisions et niveaux y sont désignés par leur nom, pas par leur identifiant : le fichier se réimporte dans ce catalogue ou dans un autre. Un bloc d’étapes garde son nom et ses étapes ; à l’import, il est référencé s’il existe, sinon ses étapes sont reprises.
+Dans Cas de tests, « Exporter » produit un JSON lisible des cas sélectionnés (une case de dossier ou de famille sélectionne tout le groupe), affichés ou de tous les cas. Les environnements, divisions, niveaux et blocs y sont désignés par leur nom ; chaque cas garde son identifiant, et le fichier contient tous les blocs d’étapes (identifiant, nom, étapes, nombre de cas qui les utilisent).
 
-La même fenêtre prépare une demande pour une IA : ce qu’il faut tester, les règles d’écriture, les valeurs permises du catalogue et un exemple au bon format (ou les cas sélectionnés comme exemples). On colle la réponse de l’IA dans « Importer » : le catalogue reconnaît le JSON, même entouré de ```json, et affiche l’aperçu. Un nom inconnu est signalé ; un champ absent prend la valeur par défaut choisie dans la fenêtre d’import. Format : `{format: "qa-catalog-testcases", version: 1, testCases: [{title, environments, interface, types, crud, estimatedMinutes, tickets, divisions, level, ready, automation, automationRef, steps: [{action, expected, screenshot} | {block, steps}]}]}`.
+La même fenêtre prépare une demande pour une IA, en deux modes : « Modifier les cas choisis » (la demande contient ces cas avec leur identifiant) ou « Écrire de nouveaux cas » (sur un sujet, avec un exemple ou les cas sélectionnés comme modèles, sans identifiant). Dans les deux cas, l’IA voit les blocs existants et peut les réutiliser, en créer pour les étapes répétées (à automatiser en premier), les modifier ou les supprimer. On colle la réponse dans « Importer » : le catalogue reconnaît le JSON, même entouré de ```json, et affiche un aperçu des blocs et des cas, où l’on décoche ce que l’on ne veut pas.
+
+Règles d’import :
+
+- un cas dont l’`id` existe est **remplacé** sur place : même identifiant, même place, captures et historique gardés ; un champ absent garde sa valeur ;
+- un cas sans `id` connu est créé ; un champ absent prend la valeur par défaut choisie dans la fenêtre d’import ; un cas absent du fichier n’est pas touché ; supprimer un cas se fait dans la liste, pas par import ;
+- un bloc est retrouvé par son `id`, sinon par son nom : modifié, ou créé s’il est inconnu ; `{ "id": …, "delete": true }` le supprime, et ses étapes sont recopiées dans les cas qui l’utilisent encore ; un nouveau bloc décoché dans l’aperçu est recopié dans les cas qui l’utilisaient ; créer, modifier ou supprimer un bloc demande le rôle QA Manager ;
+- le format version 1 (sans identifiants ni blocs séparés) se lit toujours.
+
+Format (version 2) : `{format: "qa-catalog-testcases", version: 2, stepBlocks: [{id, name, usedBy, steps} | {id, delete: true}], testCases: [{id, title, environments, interface, types, crud, estimatedMinutes, tickets, divisions, level, ready, automation, automationRef, steps: [{action, expected, screenshot} | {block: "Nom du bloc"}]}]}`.
 
 ## Synchronisation
 
