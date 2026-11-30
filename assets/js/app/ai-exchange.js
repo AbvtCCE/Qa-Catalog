@@ -46,17 +46,20 @@ const AIX_KINDS = {
 
 const aixNames = (list, ids, key) => (ids || []).map(id => ((list || []).find(x => x.id === id) || {})[key]).filter(Boolean);
 
-/* Un cas du catalogue, en lecture pour l'IA. */
+/* Un cas du catalogue, en lecture pour l'IA. Compact (un gros catalogue fait vite 400 cas) :
+   pas d'environnement s'il est le dossier, « ready » seulement s'il est prêt, « automation »
+   seulement s'il n'est pas manuel. */
 function aixCaseRef(c, withSteps) {
-  const o = { id: c.id, title: c.title || '', folder: folderOf(c).name };
+  const folder = folderOf(c).name;
+  const o = { id: c.id, title: c.title || '', folder };
   const envs = aixNames(state.environments, c.environmentIds, 'title');
-  if (envs.length) o.environments = envs;
+  if (envs.length && !(envs.length === 1 && envs[0] === folder)) o.environments = envs;
   if ((c.types || []).length) o.types = [...c.types];
   const divs = aixNames(state.businessDivisions, c.divisionIds, 'name');
   if (divs.length) o.divisions = divs;
   if (c.crud) o.crud = c.crud;
-  o.ready = !!c.ready;
-  o.automation = c.automationStatus || 'manual';
+  if (c.ready) o.ready = true;
+  if (c.automationStatus && c.automationStatus !== 'manual') o.automation = c.automationStatus;
   const cls = typeof caseRiskClass === 'function' ? caseRiskClass(c.id) : null;
   if (cls) o.priority = riskClassMeta(cls).priority;
   const keys = (c.jiraTickets || []).map(t => t.key).filter(Boolean);
@@ -97,8 +100,21 @@ function aixAllowedValues(kind) {
 }
 const AIX_COMMON_RULES = [
   'Les cas de test du catalogue sont dans « catalogTestCases » : ne les modifie pas et désigne-les par leur « id » exact.',
-  'priority (P1, P2, P3) vient des risques qui citent le cas ; stepCount est son nombre d’étapes.',
+  'Dans catalogTestCases : « folder » est le dossier (l’environnement, « Transverse » ou « Interfaces ») ; un cas sans « ready » n’est pas encore prêt ; sans « automation », il est manuel ; priority (P1, P2, P3) vient des risques qui citent le cas ; stepCount est son nombre d’étapes.',
 ];
+/* JSON lisible, mais un élément par ligne dans les listes de référence (catalogTestCases,
+   catalogTestSuites) : la demande reste deux fois moins longue. */
+function aixJsonText(obj) {
+  const lists = ['catalogTestSuites', 'catalogTestCases'].filter(k => Array.isArray(obj[k]));
+  const rest = Object.assign({}, obj);
+  lists.forEach(k => delete rest[k]);
+  let text = JSON.stringify(rest, null, 2);
+  lists.forEach(k => {
+    const arr = obj[k].length ? `[\n${obj[k].map(x => '    ' + JSON.stringify(x)).join(',\n')}\n  ]` : '[]';
+    text = text.replace(/\n}$/, () => `,\n  "${k}": ${arr}\n}`); // fonction : un « $ » dans un titre reste tel quel
+  });
+  return text;
+}
 const AIX_KIND_RULES = {
   suites: [
     'Une suite regroupe des cas exécutés ensemble, dans l’ordre d’exécution : par exemple le smoke test d’une application, la régression d’un processus, les tests d’une interface.',
@@ -150,7 +166,7 @@ function aixRequestText(kind, mode, text, withSteps) {
     'Règles :', ...r.rules.map(x => '- ' + x), '',
     ...(Object.keys(r.allowed).length ? ['Valeurs permises :', ...Object.keys(r.allowed).map(k => `- ${k} : ${r.allowed[k].join(', ')}`), ''] : []),
     'Les données du catalogue :',
-    JSON.stringify(r.payload, null, 2),
+    aixJsonText(r.payload),
   ].join('\n');
 }
 function aixRequestFile(kind, mode, text, withSteps) {
@@ -414,7 +430,7 @@ function openAiExchangeModal(kind) {
     body.querySelector('#aix-copy').onclick = async () => {
       toast(await tcxCopy(aixRequestText(kind, mode(), text(), steps())) ? 'Demande copiée : collez-la dans votre IA' : 'Copie impossible');
     };
-    body.querySelector('#aix-file').onclick = () => tcxDownload(`demande-ia-${kind}-${today()}.json`, JSON.stringify(aixRequestFile(kind, mode(), text(), steps()), null, 2));
+    body.querySelector('#aix-file').onclick = () => tcxDownload(`demande-ia-${kind}-${today()}.json`, aixJsonText(aixRequestFile(kind, mode(), text(), steps())));
     body.querySelector('#aix-export').onclick = () => tcxDownload(`${kind}-${today()}.json`, aixExportJson(kind));
     const file = body.querySelector('#aix-answer-file');
     file.onchange = () => {
