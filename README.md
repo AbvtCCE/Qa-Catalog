@@ -89,9 +89,16 @@ Les onglets Mesurer et Maturité doivent rester utilisables par quelqu’un sans
 
 Au-delà de 60 cas, les dossiers de Cas de tests s’ouvrent repliés, avec leur nombre de cas, de cas prêts et de cas sans étape. Dans un dossier, les cas dont le titre a le même préfixe avant « _ » (au moins 3, par exemple les variantes d’un call flow) forment une famille repliable ; les lignes n’affichent plus que la fin du titre. Les divisions et types communs à tout un dossier ou une famille sont affichés une fois dans son en-tête, pas sur chaque ligne. Une case dans l’en-tête sélectionne tout le groupe. Pendant une recherche ou un filtre, tout se déplie sur les résultats. L’affichage compact (par défaut) et les dossiers ouverts sont retenus par chaque navigateur (localStorage `qa-tc-view`).
 
+## Blocs d’étapes
+
+Un bloc d’étapes est une suite d’étapes réutilisée par plusieurs cas (connexion, ouverture d’un écran…). Il s’automatise une fois, en fonction réutilisable par tous les cas qui l’insèrent.
+
+- **Statut d’automatisation** du bloc : Non automatisé (par défaut), Candidat (à automatiser) ou Automatisé, avec la référence de la fonction ou du module dans l’outil d’automatisation (en lien si l’outil a un modèle de lien, dans Environnements › Outils reliés). Il se règle dans la fenêtre du bloc et s’affiche sur sa carte, dans le choix d’un bloc, dans l’éditeur et dans la vue en lecture d’un cas.
+- **Utilisé par** : sur la carte, « Utilisé par N cas » déplie la liste des cas qui insèrent le bloc, avec leur dossier et leur statut d’automatisation. Un clic ouvre le cas en lecture ; Précédent et Suivant parcourent les cas du même bloc. La fenêtre du bloc rappelle cette liste, car modifier les étapes du bloc les modifie dans chacun de ces cas.
+
 ## Échanger des cas de test (JSON, IA)
 
-Dans Cas de tests, « Exporter » produit un JSON lisible des cas sélectionnés (une case de dossier ou de famille sélectionne tout le groupe), affichés ou de tous les cas. Les environnements, divisions, niveaux et blocs y sont désignés par leur nom ; chaque cas garde son identifiant, et le fichier contient tous les blocs d’étapes (identifiant, nom, étapes, nombre de cas qui les utilisent).
+Dans Cas de tests, « Exporter » produit un JSON lisible des cas sélectionnés (une case de dossier ou de famille sélectionne tout le groupe), affichés ou de tous les cas. Les environnements, divisions, niveaux et blocs y sont désignés par leur nom ; chaque cas garde son identifiant, et le fichier contient tous les blocs d’étapes (identifiant, nom, étapes, nombre de cas qui les utilisent, statut d’automatisation s’il n’est pas « Non automatisé », référence).
 
 La même fenêtre prépare une demande pour une IA, en deux modes : « Modifier les cas choisis » (la demande contient ces cas avec leur identifiant) ou « Écrire de nouveaux cas » (sur un sujet, avec un exemple ou les cas sélectionnés comme modèles, sans identifiant). Dans les deux cas, l’IA voit les blocs existants et peut les réutiliser, en créer pour les étapes répétées (à automatiser en premier), les modifier ou les supprimer. On colle la réponse dans « Importer » : le catalogue reconnaît le JSON, même entouré de ```json, et affiche un aperçu des blocs et des cas, où l’on décoche ce que l’on ne veut pas.
 
@@ -100,9 +107,10 @@ Règles d’import :
 - un cas dont l’`id` existe est **remplacé** sur place : même identifiant, même place, captures et historique gardés ; un champ absent garde sa valeur ;
 - un cas sans `id` connu est créé ; un champ absent prend la valeur par défaut choisie dans la fenêtre d’import ; un cas absent du fichier n’est pas touché ; supprimer un cas se fait dans la liste, pas par import ;
 - un bloc est retrouvé par son `id`, sinon par son nom : modifié, ou créé s’il est inconnu ; `{ "id": …, "delete": true }` le supprime, et ses étapes sont recopiées dans les cas qui l’utilisent encore ; un nouveau bloc décoché dans l’aperçu est recopié dans les cas qui l’utilisaient ; créer, modifier ou supprimer un bloc demande le rôle QA Manager ;
+- le statut d’automatisation d’un bloc (`automation` : manual, candidate, automated) et sa référence (`automationRef`) sont gardés s’ils sont absents du fichier ; l’aperçu signale un bloc automatisé dont les étapes changent (son script devra suivre) ; la demande pour l’IA lui dit de réutiliser de préférence un bloc automatisé et de ne changer ses étapes que si la demande l’exige ;
 - le format version 1 (sans identifiants ni blocs séparés) se lit toujours.
 
-Format (version 2) : `{format: "qa-catalog-testcases", version: 2, stepBlocks: [{id, name, usedBy, steps} | {id, delete: true}], testCases: [{id, title, environments, interface, types, crud, estimatedMinutes, tickets, divisions, level, ready, automation, automationRef, steps: [{action, expected, screenshot} | {block: "Nom du bloc"}]}]}`.
+Format (version 2) : `{format: "qa-catalog-testcases", version: 2, stepBlocks: [{id, name, usedBy, automation, automationRef, steps} | {id, delete: true}], testCases: [{id, title, environments, interface, types, crud, estimatedMinutes, tickets, divisions, level, ready, automation, automationRef, steps: [{action, expected, screenshot} | {block: "Nom du bloc"}]}]}`.
 
 ## Assistance IA pour les suites, les plans et les risques
 
@@ -128,13 +136,14 @@ Données : `testers[].kind, role, company, skills{axe: 0-4}, skillsAssessedAt` ;
 
 Dans l’inventaire et les candidats, chaque test case affiche sous son titre son dossier, son nombre d’étapes, ses blocs, ses divisions et le nombre de points à compléter. Le titre et « Ouvrir » ouvrent une fenêtre à deux onglets :
 
-- **Contexte pour démarrer** (lecture) : dossier ; environnements avec leur adresse ; divisions, type, opération et niveau requis ; durée à la main ; risques ; tickets ; suites et plans qui le jouent ; cas liés. Viennent ensuite le parcours complet, où chaque bloc indique s’il sert aussi à d’autres cas (« à coder une fois, en fonction réutilisable »), les test data (tables et colonnes utilisées, lignes complètes), les anomalies connues (ouvertes d’abord, avec le contournement), les cinq dernières exécutions avec leurs remarques, et les captures.
+- **Contexte pour démarrer** (lecture) : dossier ; environnements avec leur adresse ; divisions, type, opération et niveau requis ; durée à la main ; risques ; tickets ; suites et plans qui le jouent ; cas liés. Viennent ensuite le parcours complet, où chaque bloc indique s’il est déjà automatisé (« à réutiliser tel quel », avec sa référence) ou s’il sert aussi à d’autres cas (« à coder une fois, en fonction réutilisable »), les test data (tables et colonnes utilisées, lignes complètes), les anomalies connues (ouvertes d’abord, avec le contournement), les cinq dernières exécutions avec leurs remarques, et les captures.
 - **Suivi de l’automatisation** : statut, référence du script, grille, décision, temps de maintenance, comme avant.
 
 « À compléter avant de commencer » liste ce qui empêche d’écrire le script :
 - une étape sans résultat attendu ;
 - un environnement sans adresse (onglet Environnements) ;
 - un bloc supprimé ;
+- un bloc automatisé sans référence de fonction (onglet Blocs d’étapes) ;
 - une variable sans table ou sans ligne complète ;
 - un cas automatisé sans référence de script.
 
@@ -173,7 +182,7 @@ Dans l’inventaire et les candidats, chaque test case affiche sous son titre so
 | `testDataRequests` | id, number (TDR-001…), status (requested, in_progress, delivered, refused), projectId, planId, forWhat, environmentId, objects, neededBy, usageDuration, consumed, confidentialityOk, requester, provider, requestedAt, deliveredAt, note |
 | `testDataSets` | id, process, objects, howToGet, provider, leadTime |
 | `dataTables` | id, name, columns[{id, name}], rows ; utilisées dans les steps par `{{table.colonne}}` |
-| `stepBlocks` | id, name, steps (blocs de steps réutilisables) |
+| `stepBlocks` | id, name, steps (blocs de steps réutilisables), automationStatus (manual, candidate, automated ; absent = manual), automationRef |
 | `testers`, `testerLevels` | testeurs (name, levelId, divisionIds, notes) et niveaux (name, order, divisionId) |
 | `businessDivisions` | id, name, parentId (un niveau de sous-division) |
 | `testRuns` | exécutions importées des checklists : id (= sessionId de la checklist), sourceType (plan ou suite), sourceId, projectId, tester, assignedDate, exportedAt, importedAt, importedBy, results[{caseId, outcome (passed, failed, blocked, not_run), blockedReason, remarks, stepRemarks, stepsDone, stepsTotal, startedAt, finishedAt, durationMin, durationEdited}] |

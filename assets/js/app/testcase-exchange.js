@@ -7,7 +7,7 @@
    divisions, niveau, blocs) plutôt que des identifiants internes, pour rester compréhensible
    par une personne ou une IA et passer d'un catalogue à l'autre :
    {format, version: 2,
-    stepBlocks: [{id, name, usedBy, steps: [{action, expected, screenshot}]} | {id, delete: true}],
+    stepBlocks: [{id, name, usedBy, automation, automationRef, steps: [{action, expected, screenshot}]} | {id, delete: true}],
     testCases: [{id, title, environments[], interface, types[], crud, estimatedMinutes,
                  tickets[], divisions[], level, ready, automation, automationRef,
                  steps: [{action, expected, screenshot} | {block: "Nom du bloc"}]}]}
@@ -18,7 +18,8 @@
    - un bloc est retrouvé par son « id », sinon par son nom : il est modifié, ou créé s'il est
      inconnu ; { id, delete: true } le supprime, et ses étapes sont alors recopiées dans les cas
      qui l'utilisent encore ; un bloc absent du fichier n'est pas touché. Modifier les blocs
-     demande le droit sur les blocs (QA Manager).
+     demande le droit sur les blocs (QA Manager). « automation » (manual, candidate, automated)
+     n'est écrit que s'il n'est pas manual ; absent à l'import, le statut du bloc est gardé.
    La version 1 (sans id ni stepBlocks, blocs écrits {block, steps}) se lit toujours. */
 
 const TC_EXCHANGE_FORMAT = 'qa-catalog-testcases';
@@ -33,10 +34,12 @@ function tcxStep(s) {
   return o;
 }
 function blockToExchange(b) {
-  return {
-    id: b.id, name: b.name || '', usedBy: casesUsingBlock(b.id).length,
-    steps: (b.steps || []).filter(s => s && s.type !== 'block').map(tcxStep),
-  };
+  const out = { id: b.id, name: b.name || '', usedBy: casesUsingBlock(b.id).length };
+  const auto = blockAutoMeta(b).id;
+  if (auto !== 'manual') out.automation = auto;
+  if (b.automationRef) out.automationRef = b.automationRef;
+  out.steps = (b.steps || []).filter(s => s && s.type !== 'block').map(tcxStep);
+  return out;
 }
 /* Un cas du catalogue → objet d'échange (un bloc est désigné par son nom). */
 function testCaseToExchange(c) {
@@ -101,6 +104,7 @@ const TC_AI_RULES = [
 const TC_AI_BLOCK_RULES = [
   'Un bloc d’étapes (« stepBlocks ») est une suite d’étapes réutilisée par plusieurs cas : connexion, ouverture d’un écran, préparation de données… Dans les étapes d’un cas, { "block": "Nom du bloc" } insère tout le bloc à cet endroit.',
   'Réutilise un bloc existant quand il convient, plutôt que de recopier ses étapes ; « usedBy » dit combien de cas l’utilisent déjà.',
+  'Un bloc dont « automation » vaut « automated » est déjà automatisé : réutilise-le de préférence, et ne change ses étapes que si la demande l’exige, car son script devra suivre. Ne change pas « automation » ni « automationRef » d’un bloc.',
   'Quand plusieurs cas répètent les mêmes étapes, crée un bloc (sans « id », avec un nom clair) et utilise-le dans ces cas : ces étapes communes seront automatisées en premier.',
   'Pour modifier un bloc, garde son « id » et renvoie-le en entier ; pour le supprimer, renvoie { "id": "…", "delete": true }. Ne renvoie que les blocs créés, modifiés ou supprimés.',
   'Un bloc ne contient pas d’autre bloc.',
@@ -227,6 +231,12 @@ function exchangeImportPlan(text, defaults) {
     const item = { id: existing ? existing.id : uid(), name: name || (existing ? existing.name : ''), steps, skip: false, warnings: [] };
     if (existing) item.before = { name: existing.name, stepCount: (existing.steps || []).filter(s => s.type !== 'block').length };
     if (given && rb.steps.some(tcxIsBlockRef)) item.warnings.push('un bloc ne contient pas d’autre bloc : référence ignorée');
+    // Statut d'automatisation : absent, celui du bloc est gardé (« manual » pour un nouveau bloc)
+    if (rb.automation) {
+      const st = BLOCK_AUTOMATION_STATUSES.find(s => tcxNorm(s.id) === tcxNorm(rb.automation) || tcxNorm(s.label) === tcxNorm(rb.automation));
+      if (st) item.automation = st.id; else item.warnings.push(`automatisation inconnue : ${rb.automation}`);
+    }
+    if (Object.prototype.hasOwnProperty.call(rb, 'automationRef')) item.automationRef = String(rb.automationRef || '').trim();
     if (rb.delete) {
       item.action = 'delete';
       if (!existing) { item.skip = true; item.blocking = true; item.reason = 'bloc à supprimer introuvable'; }
@@ -236,10 +246,18 @@ function exchangeImportPlan(text, defaults) {
       else if (!steps.length) { item.skip = true; item.blocking = true; item.reason = 'bloc sans étape'; }
     } else {
       if (!given) item.steps = tcxClone((existing.steps || []).filter(s => s.type !== 'block'));
-      const same = item.name === existing.name && tcxStepsKey(item.steps) === tcxStepsKey(existing.steps);
+      const autoBefore = blockAutoMeta(existing).id;
+      const stepsChanged = tcxStepsKey(item.steps) !== tcxStepsKey(existing.steps);
+      const autoChanged = item.automation !== undefined && item.automation !== autoBefore;
+      const same = item.name === existing.name && !stepsChanged && !autoChanged
+        && (item.automationRef === undefined || item.automationRef === (existing.automationRef || ''));
       item.action = same ? 'same' : 'update';
       if (same) { item.skip = true; item.reason = 'inchangé'; }
       else if (!item.steps.length) { item.skip = true; item.blocking = true; item.reason = 'bloc sans étape : pour le supprimer, « delete »: true'; }
+      else {
+        if (stepsChanged && autoBefore === 'automated') item.warnings.push('bloc automatisé : son script devra suivre ces étapes');
+        if (autoChanged) item.warnings.push(`automatisation : ${blockAutoMeta(existing).label} → ${blockAutoMeta({ automationStatus: item.automation }).label}`);
+      }
     }
     if (!canBlocks && !item.skip) { item.skip = true; item.blocking = true; item.reason = 'modifier les blocs demande le rôle QA Manager'; }
     if (item.action !== 'delete' && !item.blocking && item.name) {
@@ -390,10 +408,19 @@ function applyExchangePlan(cases, blocks) {
   const toSteps = steps => steps.map(s => ({ type: 'step', action: s.action || '', expected: s.expected || '', requiresScreenshot: !!s.requiresScreenshot }));
   // Blocs créés et modifiés d'abord : les cas peuvent les utiliser
   (blocks || []).filter(b => !b.skip).forEach(b => {
-    if (b.action === 'create') { state.stepBlocks.push({ id: b.id, name: b.name, steps: toSteps(b.steps) }); res.blocksCreated++; }
+    if (b.action === 'create') {
+      state.stepBlocks.push({ id: b.id, name: b.name, steps: toSteps(b.steps), automationStatus: b.automation || 'manual', automationRef: b.automationRef || '' });
+      res.blocksCreated++;
+    }
     if (b.action === 'update') {
       const x = state.stepBlocks.find(y => y.id === b.id);
-      if (x) { x.name = b.name; x.steps = toSteps(b.steps); res.blocksUpdated++; }
+      if (x) {
+        x.name = b.name;
+        x.steps = toSteps(b.steps);
+        if (b.automation) x.automationStatus = b.automation;
+        if (b.automationRef !== undefined) x.automationRef = b.automationRef;
+        res.blocksUpdated++;
+      }
     }
   });
   // Un bloc prévu mais décoché dans l'aperçu : ses étapes sont recopiées dans le cas

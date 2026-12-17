@@ -181,6 +181,15 @@ function setAutomationStatus(c, status) {
   c.automated = c.automationStatus === 'automated' || c.automationStatus === 'flaky';
   c.toAutomate = c.automationStatus === 'candidate' || c.automated;
 }
+/* Statut d'automatisation d'un bloc d'étapes : un bloc se code une fois, en fonction réutilisable
+   par tous les cas qui l'insèrent. Mêmes identifiants que pour un test case ; automationRef donne
+   le nom de la fonction (ou du module) dans l'outil d'automatisation. */
+const BLOCK_AUTOMATION_STATUSES = [
+  { id: 'manual', label: 'Non automatisé', desc: "Pas encore codé dans l'outil d'automatisation." },
+  { id: 'candidate', label: 'Candidat', desc: "À automatiser : à coder une fois, en fonction réutilisable par les cas qui l'utilisent." },
+  { id: 'automated', label: 'Automatisé', desc: "Codé en fonction réutilisable : un cas qui l'insère la reprend telle quelle." },
+];
+const blockAutoMeta = b => BLOCK_AUTOMATION_STATUSES.find(s => s.id === (b && b.automationStatus)) || BLOCK_AUTOMATION_STATUSES[0];
 
 /* ===== State ===== */
 const STORAGE_KEY_LEGACY = 'qa-catalog-v1'; // for one-time migration

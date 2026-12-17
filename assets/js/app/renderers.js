@@ -1745,13 +1745,15 @@ function caseStepList(tc) {
   return out;
 }
 /* Tableau des étapes en lecture ('' si aucune). blockNote(block) ajoute une remarque en HTML
-   à l'en-tête d'un bloc (facultatif). */
+   à l'en-tête d'un bloc (facultatif) ; sans remarque, l'en-tête montre le statut
+   d'automatisation du bloc s'il n'est pas « Non automatisé ». */
 function caseStepsTableHtml(tc, blockNote) {
   const dash = '<span style="color:var(--text-muted);">—</span>';
   const rows = caseStepList(tc).map(x => {
     if (x.missingBlock) return `<tr><td class="tcv-num"></td><td colspan="3" style="color:#8a3a2c;">Bloc supprimé</td></tr>`;
     if (x.blockHead) {
-      const note = blockNote ? blockNote(x.blockHead) : '';
+      const note = blockNote ? blockNote(x.blockHead)
+        : (blockAutoMeta(x.blockHead).id !== 'manual' ? blockAutoBadgeHtml(x.blockHead) : '');
       return `<tr class="tcv-block-head"><td></td><td colspan="3">${ICON.layers} Bloc « ${escapeHtml(x.blockHead.name)} »${note ? ` <span class="tcv-block-note">${note}</span>` : ''}</td></tr>`;
     }
     const s = x.step;
@@ -2043,9 +2045,11 @@ function openTestCaseModal(id) {
           const block = (state.stepBlocks || []).find(b => b.id === s.blockId);
           const stepCount = block ? (block.steps || []).length : 0;
           const label = block ? block.name : '(bloc supprimé)';
-          const subtitle = block && stepCount > 0
+          const auto = block ? blockAutoMeta(block) : null;
+          const subtitle = (block && stepCount > 0
             ? stepCount + ' étape' + (stepCount > 1 ? 's' : '') + ' · expansée' + (stepCount > 1 ? 's' : '') + ' à l\'exécution'
-            : (block ? 'Aucune étape dans ce bloc' : 'Ce bloc n\'existe plus');
+            : (block ? 'Aucune étape dans ce bloc' : 'Ce bloc n\'existe plus'))
+            + (auto && auto.id !== 'manual' ? ' · bloc ' + auto.label.toLowerCase() : '');
           return `
             <div class="step-row block-ref-row${block ? '' : ' missing'}">
               <div class="step-num">${i + 1}</div>
@@ -5084,6 +5088,24 @@ function casesUsingBlock(blockId) {
   return state.testCases.filter(c => (c.steps || []).some(s => s.type === 'block' && s.blockId === blockId));
 }
 
+/* Statut d'automatisation d'un bloc, en badge. */
+function blockAutoBadgeHtml(b) {
+  const st = blockAutoMeta(b);
+  return `<span class="badge ${AUTO_STATUS_BADGE[st.id]}" title="${escapeHtml(st.desc)}">${ICON.bot} ${escapeHtml(st.label)}</span>`;
+}
+/* Les cas qui insèrent un bloc, dans l'ordre de la liste des cas : titre (lien vers le cas en
+   lecture si clickable), dossier et statut d'automatisation du cas. */
+function blockUsersHtml(users, clickable) {
+  const sorted = [...users].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+  return `<ul class="blk-users-list">${sorted.map(c => {
+    const st = c.automationStatus || 'manual';
+    const title = escapeHtml(c.title || '(sans titre)');
+    return `<li>${clickable ? `<a href="#" data-blk-case="${c.id}">${title}</a>` : `<span>${title}</span>`}
+      <span class="blk-users-folder">${escapeHtml(folderOf(c).name)}</span>
+      ${st !== 'manual' ? `<span class="badge ${AUTO_STATUS_BADGE[st]}" title="${escapeHtml(autoStatusMeta(st).desc)}">${escapeHtml(autoStatusMeta(st).label)}</span>` : ''}</li>`;
+  }).join('')}</ul>`;
+}
+
 function renderStepBlocks(view) {
   const blocks = state.stepBlocks || [];
 
@@ -5091,7 +5113,7 @@ function renderStepBlocks(view) {
     <div class="page-header">
       <div>
         <h1>Blocs d'étapes</h1>
-        <div class="subtitle">Définissez des séquences d'étapes réutilisables (ex. « Ouvrir profil client », « Connexion admin »). Chaque cas de test peut les insérer comme un seul élément ; les étapes du bloc seront expansées dans la checklist du testeur et le rapport.</div>
+        <div class="subtitle">Définissez des séquences d'étapes réutilisables (ex. « Ouvrir profil client », « Connexion admin »). Chaque cas de test peut les insérer comme un seul élément ; les étapes du bloc seront expansées dans la checklist du testeur et le rapport. Un bloc s'automatise une fois, en fonction réutilisable par tous les cas qui l'utilisent.</div>
       </div>
       <div class="actions">
         <button class="btn btn-primary" id="add-block" data-perm="stepblocks:create">${ICON.plus}<span>Nouveau bloc</span></button>
@@ -5101,7 +5123,8 @@ function renderStepBlocks(view) {
     ${blocks.length === 0 ? emptyState('Aucun bloc', 'Créez votre premier bloc d\'étapes réutilisable. Idéal pour les séquences répétitives comme l\'ouverture d\'un profil client, la connexion à un compte admin, ou la mise en place d\'un contexte de test.') : `
       <div class="card-grid">
         ${blocks.map(b => {
-          const usingCount = casesUsingBlock(b.id).length;
+          const users = casesUsingBlock(b.id);
+          const usingCount = users.length;
           const stepCount = (b.steps || []).length;
           return `
             <div class="card">
@@ -5112,10 +5135,11 @@ function renderStepBlocks(view) {
                   <button class="btn-icon btn-ghost" data-delete-block="${b.id}" title="Supprimer">${ICON.trash}</button>
                 </div>
               </div>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px;">
                 <span class="badge">${stepCount} étape${stepCount > 1 ? 's' : ''}</span>
+                ${blockAutoBadgeHtml(b)}${autoRefHtml(b)}
                 ${usingCount > 0
-                  ? `<span class="badge badge-success">${usingCount} cas l'utilise${usingCount > 1 ? 'nt' : ''}</span>`
+                  ? `<button type="button" class="badge badge-success blk-users-toggle" data-blk-users="${b.id}" aria-expanded="false" title="Voir les cas qui utilisent ce bloc">Utilisé par ${usingCount} cas <span class="blk-users-chevron">▾</span></button>`
                   : '<span class="badge badge-muted">non utilisé</span>'}
               </div>
               ${stepCount > 0 ? `
@@ -5124,6 +5148,10 @@ function renderStepBlocks(view) {
                   ${stepCount > 4 ? `<li style="padding:3px 0;color:var(--text-muted);">+ ${stepCount - 4} autres</li>` : ''}
                 </ol>
               ` : ''}
+              ${usingCount > 0 ? `<div class="blk-users" data-blk-users-list="${b.id}" hidden>
+                <div class="blk-users-head">Utilisé par</div>
+                ${blockUsersHtml(users, true)}
+              </div>` : ''}
             </div>
           `;
         }).join('')}
@@ -5133,6 +5161,19 @@ function renderStepBlocks(view) {
 
   document.getElementById('add-block').onclick = () => openBlockModal();
   view.querySelectorAll('[data-edit-block]').forEach(b => b.onclick = () => openBlockModal(b.dataset.editBlock));
+  view.querySelectorAll('[data-blk-users]').forEach(btn => btn.onclick = () => {
+    const list = view.querySelector(`[data-blk-users-list="${btn.dataset.blkUsers}"]`);
+    if (!list) return;
+    list.hidden = !list.hidden;
+    btn.setAttribute('aria-expanded', String(!list.hidden));
+    btn.classList.toggle('open', !list.hidden);
+  });
+  // Un clic sur un cas l'ouvre en lecture ; Précédent et Suivant parcourent les cas du même bloc
+  view.querySelectorAll('[data-blk-case]').forEach(a => a.onclick = (e) => {
+    e.preventDefault();
+    const ids = [...a.closest('.blk-users-list').querySelectorAll('[data-blk-case]')].map(x => x.dataset.blkCase);
+    openTestCaseView(a.dataset.blkCase, ids);
+  });
   view.querySelectorAll('[data-delete-block]').forEach(b => b.onclick = () => {
     const bid = b.dataset.deleteBlock;
     const using = casesUsingBlock(bid);
@@ -5161,6 +5202,8 @@ function openBlockModal(id) {
     : JSON.parse(JSON.stringify(state.stepBlocks.find(b => b.id === id)));
   if (!Array.isArray(block.steps)) block.steps = [];
   block.steps.forEach(s => { if (!s.type) s.type = 'step'; });
+  const users = isNew ? [] : casesUsingBlock(id);
+  const autoNow = blockAutoMeta(block).id;
 
   openModal(isNew ? 'Nouveau bloc d\'étapes' : 'Modifier le bloc', `
     <div class="form-group">
@@ -5169,17 +5212,36 @@ function openBlockModal(id) {
       <div style="font-size:11.5px;color:var(--text-muted);margin-top:4px;">Ce nom apparaîtra à l'insertion dans un cas de test et comme étiquette « via Bloc … » dans la checklist.</div>
     </div>
 
+    <div class="form-row">
+      <div class="form-group"><label class="field-label">Automatisation</label>
+        <select id="blk-auto">${BLOCK_AUTOMATION_STATUSES.map(st => `<option value="${st.id}" ${autoNow === st.id ? 'selected' : ''}>${escapeHtml(st.label)}</option>`).join('')}</select>
+        <div id="blk-auto-hint" style="font-size:11.5px;color:var(--text-muted);margin-top:4px;"></div></div>
+      <div class="form-group"><label class="field-label">Référence dans ${escapeHtml(autoToolLabel())}</label>
+        <input type="text" id="blk-ref" value="${escapeHtml(block.automationRef || '')}" placeholder="Nom de la fonction ou du module qui joue ce bloc"></div>
+    </div>
+
     <div class="form-group">
       <label class="field-label">Étapes</label>
       <div id="blk-var-toolbox"></div>
       <div class="steps-editor" id="blk-steps"></div>
       <button type="button" class="btn btn-sm" id="blk-add-step" style="margin-top:8px;align-self:flex-start;">${ICON.plus}<span>Ajouter une étape</span></button>
     </div>
+
+    ${isNew ? '' : `<div class="form-group">
+      <label class="field-label">Utilisé par ${users.length} cas${users.length ? ' <span class="hint">modifier les étapes du bloc les modifie dans chacun de ces cas</span>' : ''}</label>
+      ${users.length ? `<div class="blk-users blk-users-modal">${blockUsersHtml(users, false)}</div>` : '<div style="font-size:12.5px;color:var(--text-muted);font-style:italic;">Aucun cas n’insère ce bloc.</div>'}
+    </div>`}
   `, `
     <button class="btn" data-close-modal>Annuler</button>
     <button class="btn btn-primary" id="blk-save">${isNew ? 'Créer' : 'Enregistrer'}</button>
   `, (body) => {
     body.querySelector('#blk-name').focus();
+    const syncAuto = () => {
+      const st = BLOCK_AUTOMATION_STATUSES.find(x => x.id === body.querySelector('#blk-auto').value) || BLOCK_AUTOMATION_STATUSES[0];
+      body.querySelector('#blk-auto-hint').textContent = st.desc + (st.id === 'automated' && users.length ? ' Si vous changez ses étapes, son script doit suivre.' : '');
+    };
+    body.querySelector('#blk-auto').addEventListener('change', syncAuto);
+    syncAuto();
 
     let lastFocusedEditable = null;
     function refreshVarToolbox() {
@@ -5268,6 +5330,8 @@ function openBlockModal(id) {
       block.steps = block.steps.filter(s => (s.action || '').trim() || (s.expected || '').trim());
       if (block.steps.length === 0) { toast('Au moins une étape avec contenu est requise'); return; }
       block.steps.forEach(s => { s.type = 'step'; });
+      block.automationStatus = body.querySelector('#blk-auto').value;
+      block.automationRef = body.querySelector('#blk-ref').value.trim();
       if (isNew) {
         state.stepBlocks.push(block);
       } else {
@@ -5316,10 +5380,11 @@ function showBlockPicker(anchorEl, onSelect) {
     return filtered.map(b => {
       const stepCount = (b.steps || []).length;
       const preview = stepCount > 0 ? ((b.steps[0].action || '').slice(0, 60)) + ((b.steps[0].action || '').length > 60 ? '…' : '') : '(vide)';
+      const auto = blockAutoMeta(b);
       return `
         <button type="button" class="block-picker-item" data-pick-block-id="${b.id}">
           <span class="block-picker-name">${escapeHtml(b.name)}</span>
-          <span class="block-picker-meta">${stepCount} étape${stepCount > 1 ? 's' : ''}${preview ? ' · ' + escapeHtml(preview) : ''}</span>
+          <span class="block-picker-meta">${stepCount} étape${stepCount > 1 ? 's' : ''}${auto.id !== 'manual' ? ' · ' + escapeHtml(auto.label.toLowerCase()) : ''}${preview ? ' · ' + escapeHtml(preview) : ''}</span>
         </button>
       `;
     }).join('');

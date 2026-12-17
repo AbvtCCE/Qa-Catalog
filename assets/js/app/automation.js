@@ -113,6 +113,8 @@ function autoCaseBasics(c) {
   const noExp = stepItems.filter(x => !String(x.step.expected || '').trim()).map(x => x.num);
   if (stepItems.length && noExp.length) gaps.push(`${noExp.length > 1 ? 'Étapes' : 'Étape'} ${noExp.join(', ')} sans résultat attendu : le script ne saura pas quoi vérifier.`);
   if (steps.some(x => x.missingBlock)) gaps.push('Un bloc d’étapes a été supprimé : le parcours est incomplet.');
+  blocks.filter(bl => blockAutoMeta(bl).id === 'automated' && !String(bl.automationRef || '').trim())
+    .forEach(bl => gaps.push(`Bloc « ${bl.name} » automatisé : référence de sa fonction dans ${autoToolLabel()} à renseigner (onglet Blocs d’étapes).`));
   if (!envs.length) gaps.push('Aucun environnement : indiquez sur quel système le test tourne.');
   envs.filter(e => !String(e.address || '').trim()).forEach(e => gaps.push(`Adresse de « ${e.title} » à renseigner (onglet Environnements).`));
   if (data.some(d => d.missing)) gaps.push('Une variable renvoie à une table ou une colonne de test data supprimée.');
@@ -152,11 +154,16 @@ function autoCaseContext(c) {
     blockUse, anomalies, runs: runs.slice(0, 5), runCount: runs.length,
   });
 }
-/* Remarque sur un bloc : le mutualiser s'il sert ailleurs. */
-function autoBlockNote(u) {
-  if (!u || !u.others) return 'utilisé par ce cas seulement';
-  const parts = [u.automated ? autoPlural(u.automated, 'automatisé') : '', u.candidate ? autoPlural(u.candidate, 'candidat') : ''].filter(Boolean);
-  return `aussi dans ${autoPlural(u.others, 'autre cas', 'autres cas')}${parts.length ? ` (${parts.join(', ')})` : ''} : à coder une fois, en fonction réutilisable`;
+/* Remarque sur un bloc : le reprendre tel quel s'il est déjà automatisé, sinon le mutualiser
+   s'il sert ailleurs. u = usage du bloc par les autres cas (blockUse). */
+function autoBlockNote(bl, u) {
+  const parts = u ? [u.automated ? autoPlural(u.automated, 'automatisé') : '', u.candidate ? autoPlural(u.candidate, 'candidat') : ''].filter(Boolean) : [];
+  const elsewhere = u && u.others ? `aussi dans ${autoPlural(u.others, 'autre cas', 'autres cas')}${parts.length ? ` (${parts.join(', ')})` : ''}` : '';
+  if (blockAutoMeta(bl).id === 'automated') {
+    const ref = String(bl.automationRef || '').trim();
+    return `déjà automatisé${ref ? ` (${ref})` : ''} : à réutiliser tel quel${elsewhere ? ' · ' + elsewhere : ''}`;
+  }
+  return elsewhere ? `${elsewhere} : à coder une fois, en fonction réutilisable` : 'utilisé par ce cas seulement';
 }
 const autoManualText = m => (m.minutes ? formatMin(m.minutes) + (m.measured ? ` (médiane de ${autoPlural(m.samples, 'mesure')})` : ' (estimée)') : '');
 function autoAnomalyText({ a }) {
@@ -195,7 +202,7 @@ function autoBrief(c, ctx) {
     ['Automatisation', autoStatusMeta(c.automationStatus || 'manual').label + (c.automationRef ? ` · référence ${c.automationRef}` : '')],
   ].filter(x => x[1]);
   const steps = ctx.steps.map(x => (x.missingBlock ? { kind: 'missing' }
-    : x.blockHead ? { kind: 'block', name: x.blockHead.name, note: autoBlockNote(ctx.blockUse.get(x.blockHead.id)) }
+    : x.blockHead ? { kind: 'block', name: x.blockHead.name, note: autoBlockNote(x.blockHead, ctx.blockUse.get(x.blockHead.id)) }
     : { kind: 'step', num: x.num, action: plain(x.step.action), expected: plain(x.step.expected), shot: !!x.step.requiresScreenshot }));
   const sections = [
     { title: 'Test data', items: ctx.data.map(d => (d.missing ? 'Variable vers une table ou une colonne supprimée' : `Table « ${d.table.name} » : ${d.columns.join(', ')} · ${autoPlural(d.rows, 'ligne complète', 'lignes complètes')}`)) },
@@ -267,7 +274,7 @@ function autoContextHtml(c, ctx) {
       ? `<div class="auto-gaps"><strong>À compléter avant de commencer</strong><ul>${ctx.gaps.map(g => `<li>${escapeHtml(g)}</li>`).join('')}</ul></div>`
       : '<div class="auto-gaps auto-gaps-ok">Rien ne manque pour démarrer : chaque étape a un résultat attendu et chaque environnement une adresse.</div>'}
     <div class="tcv-section">Parcours · ${autoPlural(ctx.stepItems.length, 'étape')}${ctx.blocks.length ? `, dont ${autoPlural(ctx.blocks.length, 'bloc')} d’étapes` : ''}</div>
-    ${caseStepsTableHtml(c, bl => escapeHtml(autoBlockNote(ctx.blockUse.get(bl.id)))) || '<p class="auto-muted">Aucune étape.</p>'}
+    ${caseStepsTableHtml(c, bl => escapeHtml(autoBlockNote(bl, ctx.blockUse.get(bl.id)))) || '<p class="auto-muted">Aucune étape.</p>'}
     <div class="tcv-section">Test data</div>
     ${ctx.data.length
       ? `<ul class="auto-list">${ctx.data.map(d => (d.missing
@@ -286,7 +293,7 @@ function autoTitleCellHtml(c) {
   const b = autoCaseBasics(c);
   const divs = (c.divisionIds || []).map(id => ((state.businessDivisions || []).find(d => d.id === id) || {}).name).filter(Boolean);
   const bits = [escapeHtml(folderOf(c).name),
-    autoPlural(b.stepItems.length, 'étape') + (b.blocks.length ? ', dont ' + b.blocks.map(x => `bloc « ${escapeHtml(x.name)} »`).join(', ') : '')];
+    autoPlural(b.stepItems.length, 'étape') + (b.blocks.length ? ', dont ' + b.blocks.map(x => `bloc « ${escapeHtml(x.name)} »${blockAutoMeta(x).id === 'automated' ? ' (automatisé)' : ''}`).join(', ') : '')];
   if (divs.length) bits.push(escapeHtml(divs.join(', ')));
   if (b.gaps.length) bits.push(`<span class="auto-miss" title="${escapeHtml(b.gaps.join('\n'))}">${autoPlural(b.gaps.length, 'point')} à compléter</span>`);
   return `<a href="#" class="auto-title" data-auto-open="${c.id}">${escapeHtml(c.title || '(sans titre)')}</a> ${autoRefHtml(c)}<div class="auto-ctx-line">${bits.join(' · ')}</div>`;
